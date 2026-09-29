@@ -79,12 +79,13 @@
 #define MPU6050_SIGNAL_DATA "Mpu6050DataUpdated"
 
 /* ================================================================
- * OBD2 协议  (D-Bus 名沿用 CAN，保持兼容)
+ * OBD2 协议
  * ================================================================ */
-#define OBD2_SERVICE_NAME "com.lvgl.demo.CAN"
-#define OBD2_OBJECT_PATH  "/com/lvgl/demo/CAN"
-#define OBD2_IFACE_NAME   "com.lvgl.demo.CAN"
+#define OBD2_SERVICE_NAME "com.lvgl.demo.OBD2"
+#define OBD2_OBJECT_PATH  "/com/lvgl/demo/OBD2"
+#define OBD2_IFACE_NAME   "com.lvgl.demo.OBD2"
 
-#define OBD2_SIGNAL_ENCODER "EncoderUpdated"
+#define OBD2_SIGNAL_DATA     "Obd2DataUpdated"   /* 广播完整 Obd2_Data_t 诊断数据 */
+#define OBD2_METHOD_GET_STATE "GetState"         /* 查询驱动状态/错误计数 */
 
 #endif /* LVGL_DBUS_PROTOCOL_H */

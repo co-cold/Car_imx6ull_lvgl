@@ -49,6 +49,8 @@ typedef struct
 	lv_obj_t *screen_home_btn_calendar_label;
 	lv_obj_t *screen_home_btn_clock;
 	lv_obj_t *screen_home_btn_clock_label;
+	lv_obj_t *screen_home_btn_cam;
+	lv_obj_t *screen_home_btn_cam_label;
 	lv_obj_t *screen_home_btn_notes;
 	lv_obj_t *screen_home_btn_notes_label;
 	lv_obj_t *screen_home_btn_recoder;
@@ -56,8 +58,8 @@ typedef struct
 	lv_obj_t *screen_home_btn_ai;
 	lv_obj_t *screen_home_btn_ai_label;
 	lv_obj_t *screen_home_cont_docker;
-	lv_obj_t *screen_home_btn_cam;
-	lv_obj_t *screen_home_btn_cam_label;
+	lv_obj_t *screen_home_btn_carTrain;
+	lv_obj_t *screen_home_btn_carTrain_label;
 	lv_obj_t *screen_home_cont_status_bar;
 	lv_obj_t *screen_home_label_status_bt;
 	lv_obj_t *screen_home_label_status_eq;
@@ -101,6 +103,25 @@ typedef struct
 	lv_obj_t *screen_weather_label_1day;
 	lv_obj_t *screen_weather_label_1tem;
 	lv_obj_t *screen_weather_label_1weather;
+	lv_obj_t *screen_weather_cont_Allweather;
+	lv_obj_t *screen_weather_img_9;
+	lv_obj_t *screen_weather_img_4;
+	lv_obj_t *screen_weather_img_5;
+	lv_obj_t *screen_weather_img_6;
+	lv_obj_t *screen_weather_img_7;
+	lv_obj_t *screen_weather_img_8;
+	lv_obj_t *screen_weather_img_10;
+	lv_obj_t *screen_weather_img_15;
+	lv_obj_t *screen_weather_img_11;
+	lv_obj_t *screen_weather_img_12;
+	lv_obj_t *screen_weather_img_13;
+	lv_obj_t *screen_weather_img_14;
+	lv_obj_t *screen_weather_img_21;
+	lv_obj_t *screen_weather_img_16;
+	lv_obj_t *screen_weather_img_17;
+	lv_obj_t *screen_weather_img_20;
+	lv_obj_t *screen_weather_img_19;
+	lv_obj_t *screen_weather_img_18;
 	lv_obj_t *screen_music;
 	bool screen_music_del;
 	lv_obj_t *screen_music_cont_music;
@@ -199,20 +220,24 @@ typedef struct
 	lv_obj_t *screen_carDashboard_img_Door;
 	lv_obj_t *screen_carDashboard_img_Seatbelt;
 	lv_obj_t *screen_carDashboard_img_AbsOn;
-	lv_obj_t *screen_carDashboard_cont_btL;
-	lv_obj_t *screen_carDashboard_img_ACC;
-	lv_obj_t *screen_carDashboard_img_HighBeam;
-	lv_obj_t *screen_carDashboard_cont_btR;
+	lv_obj_t *screen_carDashboard_cont_tpL;
 	lv_obj_t *screen_carDashboard_img_RearFog;
 	lv_obj_t *screen_carDashboard_img_FrontFog;
-	lv_obj_t *screen_carDashboard_cont_tpL;
-	lv_obj_t *screen_carDashboard_img_turnL;
-	lv_obj_t *screen_carDashboard_img_turnR;
+	lv_obj_t *screen_carDashboard_img_HighBeam;
 	lv_obj_t *screen_carDashboard_img_car1;
+	lv_obj_t *screen_carDashboard_img_BGarc;
+	lv_obj_t *screen_carDashboard_img_turnR;
+	lv_obj_t *screen_carDashboard_img_turnL;
+	lv_obj_t *screen_carDashboard_img_handbrake;
+	lv_obj_t *screen_carDashboard_label_gear;
 	lv_obj_t *screen_map;
 	bool screen_map_del;
 	lv_obj_t *screen_map_imgbtn_map;
 	lv_obj_t *screen_map_imgbtn_map_label;
+	lv_obj_t *screen_ai;
+	bool screen_ai_del;
+	lv_obj_t *screen_carTrain;
+	bool screen_carTrain_del;
 	lv_obj_t *g_kb_top_layer;
 }lv_ui;
 
@@ -245,6 +270,8 @@ void setup_scr_screen_clock(lv_ui *ui);
 void setup_scr_screen_video(lv_ui *ui);
 void setup_scr_screen_carDashboard(lv_ui *ui);
 void setup_scr_screen_map(lv_ui *ui);
+void setup_scr_screen_ai(lv_ui *ui);
+void setup_scr_screen_carTrain(lv_ui *ui);
 LV_IMG_DECLARE(_1694234191268_alpha_800x480);
 
 LV_IMG_DECLARE(_videoplayer_100x100);
@@ -263,15 +290,23 @@ LV_IMG_DECLARE(_calendar_100x100);
 
 LV_IMG_DECLARE(_deskclock_100x100);
 
+LV_IMG_DECLARE(_camera_100x100);
+
 LV_IMG_DECLARE(_notes_100x100);
 
 LV_IMG_DECLARE(_soundrecorder_100x100);
 
 LV_IMG_DECLARE(_voicedialer_100x100);
 
-LV_IMG_DECLARE(_camera_100x100);
+LV_IMG_DECLARE(_carTrain_100x100);
 
 LV_IMG_DECLARE(_musicBack2l1_800x480);
+
+LV_IMG_DECLARE(_weatherBK_800x480);
+LV_IMG_DECLARE(_weather_0_alpha_150x150);
+LV_IMG_DECLARE(_weather_2_alpha_100x100);
+LV_IMG_DECLARE(_weather_12_alpha_100x100);
+LV_IMG_DECLARE(_weather_1_alpha_100x100);
 LV_IMG_DECLARE(_weather_3_alpha_100x100);
 LV_IMG_DECLARE(_weather_18_alpha_100x100);
 LV_IMG_DECLARE(_weather_2_alpha_100x100);
@@ -290,12 +325,6 @@ LV_IMG_DECLARE(_weather_22_alpha_150x150);
 LV_IMG_DECLARE(_weather_4_alpha_150x150);
 LV_IMG_DECLARE(_weather_3_alpha_150x150);
 LV_IMG_DECLARE(_weather_24_alpha_150x150);
-
-LV_IMG_DECLARE(_weatherBK_800x480);
-LV_IMG_DECLARE(_weather_0_alpha_150x150);
-LV_IMG_DECLARE(_weather_2_alpha_100x100);
-LV_IMG_DECLARE(_weather_12_alpha_100x100);
-LV_IMG_DECLARE(_weather_1_alpha_100x100);
 
 LV_IMG_DECLARE(_musicBack2l1_800x480);
 LV_IMG_DECLARE(_1725420839434_alpha_250x250);
@@ -322,14 +351,14 @@ LV_IMG_DECLARE(_ABS0_alpha_55x45);
 LV_IMG_DECLARE(_Door_alpha_45x45);
 LV_IMG_DECLARE(_Seatbelt_alpha_45x45);
 LV_IMG_DECLARE(_ABS1_alpha_55x45);
-LV_IMG_DECLARE(_ACC_alpha_45x40);
-LV_IMG_DECLARE(_HighBeam_alpha_42x35);
 LV_IMG_DECLARE(_RearFog_alpha_45x40);
 LV_IMG_DECLARE(_FrontFog_alpha_45x40);
-LV_IMG_DECLARE(_TurnSignalL_alpha_60x55);
-LV_IMG_DECLARE(_TurnSignalR_alpha_60x55);
+LV_IMG_DECLARE(_HighBeam_alpha_42x35);
 LV_IMG_DECLARE(_car1_alpha_100x100);
 LV_IMG_DECLARE(_gauge_indicator_alpha_220x220);
+LV_IMG_DECLARE(_TurnSignalR_alpha_60x60);
+LV_IMG_DECLARE(_TurnSignalL_alpha_60x60);
+LV_IMG_DECLARE(_handbrake_alpha_54x45);
 LV_IMG_DECLARE(_weatherBK_alpha_800x480);
 
 LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_18)
@@ -348,6 +377,7 @@ LV_FONT_DECLARE(lv_font_Acme_Regular_25)
 LV_FONT_DECLARE(lv_font_Acme_Regular_12)
 LV_FONT_DECLARE(lv_font_Acme_Regular_145)
 LV_FONT_DECLARE(lv_font_Acme_Regular_35)
+LV_FONT_DECLARE(lv_font_Acme_Regular_50)
 LV_FONT_DECLARE(lv_font_montserratMedium_58)
 LV_FONT_DECLARE(lv_font_montserratMedium_12)
 

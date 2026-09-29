@@ -150,7 +150,7 @@ static void on_mpu6050_data(const Mpu6050_Data_t *imu, void *user_data)
     pthread_mutex_unlock(&g_fusion.mutex);
 }
 
-static void on_obd2_data(const Encoder_Data_t *obd2, void *user_data)
+static void on_obd2_data(const Obd2_Data_t *obd2, void *user_data)
 {
     (void)user_data;
 
@@ -159,9 +159,11 @@ static void on_obd2_data(const Encoder_Data_t *obd2, void *user_data)
     g_fusion.obd2_valid = true;
     g_fusion.data.obd2_valid = true;
 
-    g_fusion.data.vehicle_speed_kmh = obd2->speed_rpm;  /* speed_rpm 实际存 km/h */
-    g_fusion.data.engine_rpm        = (float)obd2->count;
-    g_fusion.data.throttle_pct      = obd2->angle;
+    g_fusion.data.vehicle_speed_kmh = obd2->speed_kmh;
+    g_fusion.data.engine_rpm        = obd2->rpm;
+    g_fusion.data.throttle_pct      = obd2->throttle_pct;
+    g_fusion.data.gear              = obd2->gear;
+    g_fusion.data.handbrake         = obd2->handbrake;
 
     g_fusion.data.last_update_ms = get_time_ms();
     pthread_mutex_unlock(&g_fusion.mutex);

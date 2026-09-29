@@ -622,74 +622,24 @@ void setup_scr_screen_carDashboard(lv_ui *ui)
     lv_obj_set_style_radius(ui->screen_carDashboard_img_AbsOn, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_AbsOn, true, LV_PART_MAIN|LV_STATE_DEFAULT);
 
-    //Write codes screen_carDashboard_cont_btL
-    ui->screen_carDashboard_cont_btL = lv_obj_create(ui->screen_carDashboard);
-    lv_obj_set_pos(ui->screen_carDashboard_cont_btL, 45, 395);
-    lv_obj_set_size(ui->screen_carDashboard_cont_btL, 120, 50);
-    lv_obj_set_scrollbar_mode(ui->screen_carDashboard_cont_btL, LV_SCROLLBAR_MODE_OFF);
+    //Write codes screen_carDashboard_cont_tpL
+    ui->screen_carDashboard_cont_tpL = lv_obj_create(ui->screen_carDashboard);
+    lv_obj_set_pos(ui->screen_carDashboard_cont_tpL, 60, 35);
+    lv_obj_set_size(ui->screen_carDashboard_cont_tpL, 170, 50);
+    lv_obj_set_scrollbar_mode(ui->screen_carDashboard_cont_tpL, LV_SCROLLBAR_MODE_OFF);
 
-    //Write style for screen_carDashboard_cont_btL, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
-    lv_obj_set_style_border_width(ui->screen_carDashboard_cont_btL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(ui->screen_carDashboard_cont_btL, 10, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(ui->screen_carDashboard_cont_btL, 40, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(ui->screen_carDashboard_cont_btL, lv_color_hex(0x000000), LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_grad_dir(ui->screen_carDashboard_cont_btL, LV_GRAD_DIR_NONE, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_top(ui->screen_carDashboard_cont_btL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_bottom(ui->screen_carDashboard_cont_btL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_left(ui->screen_carDashboard_cont_btL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_right(ui->screen_carDashboard_cont_btL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_shadow_width(ui->screen_carDashboard_cont_btL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-
-    //Write codes screen_carDashboard_img_ACC
-    ui->screen_carDashboard_img_ACC = lv_img_create(ui->screen_carDashboard_cont_btL);
-    lv_obj_add_flag(ui->screen_carDashboard_img_ACC, LV_OBJ_FLAG_CLICKABLE);
-    lv_img_set_src(ui->screen_carDashboard_img_ACC, &_ACC_alpha_45x40);
-    lv_img_set_pivot(ui->screen_carDashboard_img_ACC, 50,50);
-    lv_img_set_angle(ui->screen_carDashboard_img_ACC, 0);
-    lv_obj_set_pos(ui->screen_carDashboard_img_ACC, 65, 5);
-    lv_obj_set_size(ui->screen_carDashboard_img_ACC, 45, 40);
-
-    //Write style for screen_carDashboard_img_ACC, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
-    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_ACC, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_ACC, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(ui->screen_carDashboard_img_ACC, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_ACC, true, LV_PART_MAIN|LV_STATE_DEFAULT);
-
-    //Write codes screen_carDashboard_img_HighBeam
-    ui->screen_carDashboard_img_HighBeam = lv_img_create(ui->screen_carDashboard_cont_btL);
-    lv_obj_add_flag(ui->screen_carDashboard_img_HighBeam, LV_OBJ_FLAG_CLICKABLE);
-    lv_img_set_src(ui->screen_carDashboard_img_HighBeam, &_HighBeam_alpha_42x35);
-    lv_img_set_pivot(ui->screen_carDashboard_img_HighBeam, 50,50);
-    lv_img_set_angle(ui->screen_carDashboard_img_HighBeam, 0);
-    lv_obj_set_pos(ui->screen_carDashboard_img_HighBeam, 10, 8);
-    lv_obj_set_size(ui->screen_carDashboard_img_HighBeam, 42, 35);
-
-    //Write style for screen_carDashboard_img_HighBeam, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
-    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_HighBeam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_HighBeam, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(ui->screen_carDashboard_img_HighBeam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_HighBeam, true, LV_PART_MAIN|LV_STATE_DEFAULT);
-
-    //Write codes screen_carDashboard_cont_btR
-    ui->screen_carDashboard_cont_btR = lv_obj_create(ui->screen_carDashboard);
-    lv_obj_set_pos(ui->screen_carDashboard_cont_btR, 635, 395);
-    lv_obj_set_size(ui->screen_carDashboard_cont_btR, 120, 50);
-    lv_obj_set_scrollbar_mode(ui->screen_carDashboard_cont_btR, LV_SCROLLBAR_MODE_OFF);
-
-    //Write style for screen_carDashboard_cont_btR, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
-    lv_obj_set_style_border_width(ui->screen_carDashboard_cont_btR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(ui->screen_carDashboard_cont_btR, 10, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(ui->screen_carDashboard_cont_btR, 40, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(ui->screen_carDashboard_cont_btR, lv_color_hex(0x000000), LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_grad_dir(ui->screen_carDashboard_cont_btR, LV_GRAD_DIR_NONE, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_top(ui->screen_carDashboard_cont_btR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_bottom(ui->screen_carDashboard_cont_btR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_left(ui->screen_carDashboard_cont_btR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_right(ui->screen_carDashboard_cont_btR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_shadow_width(ui->screen_carDashboard_cont_btR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    //Write style for screen_carDashboard_cont_tpL, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_border_width(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_carDashboard_cont_tpL, 10, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_shadow_width(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
 
     //Write codes screen_carDashboard_img_RearFog
-    ui->screen_carDashboard_img_RearFog = lv_img_create(ui->screen_carDashboard_cont_btR);
+    ui->screen_carDashboard_img_RearFog = lv_img_create(ui->screen_carDashboard_cont_tpL);
     lv_obj_add_flag(ui->screen_carDashboard_img_RearFog, LV_OBJ_FLAG_CLICKABLE);
     lv_img_set_src(ui->screen_carDashboard_img_RearFog, &_RearFog_alpha_45x40);
     lv_img_set_pivot(ui->screen_carDashboard_img_RearFog, 50,50);
@@ -704,7 +654,7 @@ void setup_scr_screen_carDashboard(lv_ui *ui)
     lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_RearFog, true, LV_PART_MAIN|LV_STATE_DEFAULT);
 
     //Write codes screen_carDashboard_img_FrontFog
-    ui->screen_carDashboard_img_FrontFog = lv_img_create(ui->screen_carDashboard_cont_btR);
+    ui->screen_carDashboard_img_FrontFog = lv_img_create(ui->screen_carDashboard_cont_tpL);
     lv_obj_add_flag(ui->screen_carDashboard_img_FrontFog, LV_OBJ_FLAG_CLICKABLE);
     lv_img_set_src(ui->screen_carDashboard_img_FrontFog, &_FrontFog_alpha_45x40);
     lv_img_set_pivot(ui->screen_carDashboard_img_FrontFog, 50,50);
@@ -718,51 +668,20 @@ void setup_scr_screen_carDashboard(lv_ui *ui)
     lv_obj_set_style_radius(ui->screen_carDashboard_img_FrontFog, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_FrontFog, true, LV_PART_MAIN|LV_STATE_DEFAULT);
 
-    //Write codes screen_carDashboard_cont_tpL
-    ui->screen_carDashboard_cont_tpL = lv_obj_create(ui->screen_carDashboard);
-    lv_obj_set_pos(ui->screen_carDashboard_cont_tpL, 90, 35);
-    lv_obj_set_size(ui->screen_carDashboard_cont_tpL, 120, 50);
-    lv_obj_set_scrollbar_mode(ui->screen_carDashboard_cont_tpL, LV_SCROLLBAR_MODE_OFF);
+    //Write codes screen_carDashboard_img_HighBeam
+    ui->screen_carDashboard_img_HighBeam = lv_img_create(ui->screen_carDashboard_cont_tpL);
+    lv_obj_add_flag(ui->screen_carDashboard_img_HighBeam, LV_OBJ_FLAG_CLICKABLE);
+    lv_img_set_src(ui->screen_carDashboard_img_HighBeam, &_HighBeam_alpha_42x35);
+    lv_img_set_pivot(ui->screen_carDashboard_img_HighBeam, 50,50);
+    lv_img_set_angle(ui->screen_carDashboard_img_HighBeam, 0);
+    lv_obj_set_pos(ui->screen_carDashboard_img_HighBeam, 122, 9);
+    lv_obj_set_size(ui->screen_carDashboard_img_HighBeam, 42, 35);
 
-    //Write style for screen_carDashboard_cont_tpL, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
-    lv_obj_set_style_border_width(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(ui->screen_carDashboard_cont_tpL, 10, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_top(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_bottom(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_left(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_right(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_shadow_width(ui->screen_carDashboard_cont_tpL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-
-    //Write codes screen_carDashboard_img_turnL
-    ui->screen_carDashboard_img_turnL = lv_img_create(ui->screen_carDashboard_cont_tpL);
-    lv_obj_add_flag(ui->screen_carDashboard_img_turnL, LV_OBJ_FLAG_CLICKABLE);
-    lv_img_set_src(ui->screen_carDashboard_img_turnL, &_TurnSignalL_alpha_60x55);
-    lv_img_set_pivot(ui->screen_carDashboard_img_turnL, 50,50);
-    lv_img_set_angle(ui->screen_carDashboard_img_turnL, 0);
-    lv_obj_set_pos(ui->screen_carDashboard_img_turnL, 1, -2);
-    lv_obj_set_size(ui->screen_carDashboard_img_turnL, 60, 55);
-
-    //Write style for screen_carDashboard_img_turnL, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
-    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_turnL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_turnL, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(ui->screen_carDashboard_img_turnL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_turnL, true, LV_PART_MAIN|LV_STATE_DEFAULT);
-
-    //Write codes screen_carDashboard_img_turnR
-    ui->screen_carDashboard_img_turnR = lv_img_create(ui->screen_carDashboard_cont_tpL);
-    lv_obj_add_flag(ui->screen_carDashboard_img_turnR, LV_OBJ_FLAG_CLICKABLE);
-    lv_img_set_src(ui->screen_carDashboard_img_turnR, &_TurnSignalR_alpha_60x55);
-    lv_img_set_pivot(ui->screen_carDashboard_img_turnR, 50,50);
-    lv_img_set_angle(ui->screen_carDashboard_img_turnR, 0);
-    lv_obj_set_pos(ui->screen_carDashboard_img_turnR, 59, -2);
-    lv_obj_set_size(ui->screen_carDashboard_img_turnR, 60, 55);
-
-    //Write style for screen_carDashboard_img_turnR, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
-    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_turnR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_turnR, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(ui->screen_carDashboard_img_turnR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_turnR, true, LV_PART_MAIN|LV_STATE_DEFAULT);
+    //Write style for screen_carDashboard_img_HighBeam, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_HighBeam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_HighBeam, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_carDashboard_img_HighBeam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_HighBeam, true, LV_PART_MAIN|LV_STATE_DEFAULT);
 
     //Write codes screen_carDashboard_img_car1
     ui->screen_carDashboard_img_car1 = lv_img_create(ui->screen_carDashboard);
@@ -778,6 +697,91 @@ void setup_scr_screen_carDashboard(lv_ui *ui)
     lv_obj_set_style_img_opa(ui->screen_carDashboard_img_car1, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_radius(ui->screen_carDashboard_img_car1, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_car1, true, LV_PART_MAIN|LV_STATE_DEFAULT);
+
+    //Write codes screen_carDashboard_img_BGarc
+    ui->screen_carDashboard_img_BGarc = lv_img_create(ui->screen_carDashboard);
+    lv_obj_add_flag(ui->screen_carDashboard_img_BGarc, LV_OBJ_FLAG_CLICKABLE);
+    lv_img_set_src(ui->screen_carDashboard_img_BGarc, &_gauge_indicator_alpha_220x220);
+    lv_img_set_pivot(ui->screen_carDashboard_img_BGarc, 50,50);
+    lv_img_set_angle(ui->screen_carDashboard_img_BGarc, 0);
+    lv_obj_set_pos(ui->screen_carDashboard_img_BGarc, -251, 0);
+    lv_obj_set_size(ui->screen_carDashboard_img_BGarc, 220, 220);
+    lv_obj_add_flag(ui->screen_carDashboard_img_BGarc, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui->screen_carDashboard_img_BGarc, LV_OBJ_FLAG_HIDDEN);
+
+    //Write style for screen_carDashboard_img_BGarc, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_BGarc, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_BGarc, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_carDashboard_img_BGarc, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_BGarc, true, LV_PART_MAIN|LV_STATE_DEFAULT);
+
+    //Write codes screen_carDashboard_img_turnR
+    ui->screen_carDashboard_img_turnR = lv_img_create(ui->screen_carDashboard);
+    lv_obj_add_flag(ui->screen_carDashboard_img_turnR, LV_OBJ_FLAG_CLICKABLE);
+    lv_img_set_src(ui->screen_carDashboard_img_turnR, &_TurnSignalR_alpha_60x60);
+    lv_img_set_pivot(ui->screen_carDashboard_img_turnR, 50,50);
+    lv_img_set_angle(ui->screen_carDashboard_img_turnR, 0);
+    lv_obj_set_pos(ui->screen_carDashboard_img_turnR, 440, 0);
+    lv_obj_set_size(ui->screen_carDashboard_img_turnR, 60, 60);
+
+    //Write style for screen_carDashboard_img_turnR, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_turnR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_turnR, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_carDashboard_img_turnR, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_turnR, true, LV_PART_MAIN|LV_STATE_DEFAULT);
+
+    //Write codes screen_carDashboard_img_turnL
+    ui->screen_carDashboard_img_turnL = lv_img_create(ui->screen_carDashboard);
+    lv_obj_add_flag(ui->screen_carDashboard_img_turnL, LV_OBJ_FLAG_CLICKABLE);
+    lv_img_set_src(ui->screen_carDashboard_img_turnL, &_TurnSignalL_alpha_60x60);
+    lv_img_set_pivot(ui->screen_carDashboard_img_turnL, 50,50);
+    lv_img_set_angle(ui->screen_carDashboard_img_turnL, 0);
+    lv_obj_set_pos(ui->screen_carDashboard_img_turnL, 300, 0);
+    lv_obj_set_size(ui->screen_carDashboard_img_turnL, 60, 60);
+
+    //Write style for screen_carDashboard_img_turnL, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_turnL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_turnL, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_carDashboard_img_turnL, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_turnL, true, LV_PART_MAIN|LV_STATE_DEFAULT);
+
+    //Write codes screen_carDashboard_img_handbrake
+    ui->screen_carDashboard_img_handbrake = lv_img_create(ui->screen_carDashboard);
+    lv_obj_add_flag(ui->screen_carDashboard_img_handbrake, LV_OBJ_FLAG_CLICKABLE);
+    lv_img_set_src(ui->screen_carDashboard_img_handbrake, &_handbrake_alpha_54x45);
+    lv_img_set_pivot(ui->screen_carDashboard_img_handbrake, 50,50);
+    lv_img_set_angle(ui->screen_carDashboard_img_handbrake, 0);
+    lv_obj_set_pos(ui->screen_carDashboard_img_handbrake, 373, 9);
+    lv_obj_set_size(ui->screen_carDashboard_img_handbrake, 54, 45);
+
+    //Write style for screen_carDashboard_img_handbrake, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_img_recolor_opa(ui->screen_carDashboard_img_handbrake, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_img_opa(ui->screen_carDashboard_img_handbrake, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_carDashboard_img_handbrake, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_clip_corner(ui->screen_carDashboard_img_handbrake, true, LV_PART_MAIN|LV_STATE_DEFAULT);
+
+    //Write codes screen_carDashboard_label_gear
+    ui->screen_carDashboard_label_gear = lv_label_create(ui->screen_carDashboard);
+    lv_label_set_text(ui->screen_carDashboard_label_gear, "P");
+    lv_label_set_long_mode(ui->screen_carDashboard_label_gear, LV_LABEL_LONG_WRAP);
+    lv_obj_set_pos(ui->screen_carDashboard_label_gear, 130, 190);
+    lv_obj_set_size(ui->screen_carDashboard_label_gear, 50, 50);
+
+    //Write style for screen_carDashboard_label_gear, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_border_width(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(ui->screen_carDashboard_label_gear, lv_color_hex(0x000000), LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui->screen_carDashboard_label_gear, &lv_font_Acme_Regular_50, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_opa(ui->screen_carDashboard_label_gear, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_letter_space(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_line_space(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_align(ui->screen_carDashboard_label_gear, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_shadow_width(ui->screen_carDashboard_label_gear, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
 
     //The custom code of screen_carDashboard.
     //img_arc

@@ -1,8 +1,9 @@
 /*
- * ipc_obd2.c — OBD-II IPC 实现
+ * ipc_obd2.c — OBD-II IPC 实现（D-Bus 客户端）
  *
- * 通过 D-Bus 信号 EncoderSignal 接收 obd2_service 数据，
- * 回调通知上层进行传感器融合。
+ * 通过 D-Bus 信号 Obd2DataUpdated 接收 obd2_service 广播的完整
+ * OBD-II 诊断数据，缓存并回调通知上层（传感器融合/起步监测/仪表盘）。
+ * 使用 ipc_base 公共客户端层实现连接、服务发现与自动重连。
  */
 #include "ipc_obd2.h"
 #include "lvgl_dbus_protocol.h"
@@ -12,11 +13,50 @@
 #include <unistd.h>
 
 static DBusConnection    *g_conn = NULL;
-static Encoder_Data_t     g_data;
+static Obd2_Data_t        g_data;
 static pthread_mutex_t    g_data_mutex = PTHREAD_MUTEX_INITIALIZER;
 static ipc_obd2_data_cb_t g_user_cb = NULL;
 static void              *g_user_data = NULL;
 static int                g_service_connected = 0;
+
+/* 解析 D-Bus 消息中广播的 Obd2_Data_t 字段 */
+static void parse_obd2_msg(DBusMessage *msg)
+{
+    DBusError err;
+    dbus_error_init(&err);
+
+    double rpm, speed, coolant, throttle, load;
+    int32_t gear, handbrake, connected;
+
+    if (!dbus_message_get_args(msg, &err,
+            DBUS_TYPE_DOUBLE, &rpm,
+            DBUS_TYPE_DOUBLE, &speed,
+            DBUS_TYPE_DOUBLE, &coolant,
+            DBUS_TYPE_DOUBLE, &throttle,
+            DBUS_TYPE_DOUBLE, &load,
+            DBUS_TYPE_INT32,  &gear,
+            DBUS_TYPE_INT32,  &handbrake,
+            DBUS_TYPE_INT32,  &connected,
+            DBUS_TYPE_INVALID)) {
+        fprintf(stderr, "[ipc_obd2] get_args failed: %s\n", err.message);
+        dbus_error_free(&err);
+        return;
+    }
+
+    Obd2_Data_t d;
+    d.rpm           = (float)rpm;
+    d.speed_kmh     = (float)speed;
+    d.coolant_temp  = (float)coolant;
+    d.throttle_pct  = (float)throttle;
+    d.engine_load   = (float)load;
+    d.gear          = gear;
+    d.handbrake     = handbrake;
+    d.connected     = connected;
+
+    pthread_mutex_lock(&g_data_mutex);
+    g_data = d;
+    pthread_mutex_unlock(&g_data_mutex);
+}
 
 static DBusHandlerResult filter_cb(DBusConnection *conn, DBusMessage *msg, void *data)
 {
@@ -40,35 +80,17 @@ static DBusHandlerResult filter_cb(DBusConnection *conn, DBusMessage *msg, void 
         return DBUS_HANDLER_RESULT_HANDLED;
     }
 
-    if (!dbus_message_is_signal(msg, OBD2_IFACE_NAME, OBD2_SIGNAL_ENCODER))
+    if (!dbus_message_is_signal(msg, OBD2_IFACE_NAME, OBD2_SIGNAL_DATA))
         return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
 
-    DBusError err;
-    dbus_error_init(&err);
+    parse_obd2_msg(msg);
 
-    int32_t count;
-    double  speed;
-    double  angle;
-
-    if (!dbus_message_get_args(msg, &err,
-            DBUS_TYPE_INT32,  &count,
-            DBUS_TYPE_DOUBLE, &speed,
-            DBUS_TYPE_DOUBLE, &angle,
-            DBUS_TYPE_INVALID)) {
-        fprintf(stderr, "[ipc_obd2] get_args failed: %s\n", err.message);
-        dbus_error_free(&err);
-        return DBUS_HANDLER_RESULT_HANDLED;
+    if (g_user_cb) {
+        pthread_mutex_lock(&g_data_mutex);
+        Obd2_Data_t d = g_data;
+        pthread_mutex_unlock(&g_data_mutex);
+        g_user_cb(&d, g_user_data);
     }
-
-    pthread_mutex_lock(&g_data_mutex);
-    g_data.count     = (int16_t)count;
-    g_data.speed_rpm = (float)speed;
-    g_data.angle     = (float)angle;
-    g_data.dir       = 0;
-    pthread_mutex_unlock(&g_data_mutex);
-
-    if (g_user_cb)
-        g_user_cb(&g_data, g_user_data);
 
     return DBUS_HANDLER_RESULT_HANDLED;
 }
@@ -82,7 +104,7 @@ int ipc_obd2_init(const char *bus_address,
     g_conn = ipc_base_connect(bus_address);
     if (!g_conn) return -1;
 
-    const char *rule = "type='signal',interface='" OBD2_IFACE_NAME "',member='" OBD2_SIGNAL_ENCODER "'";
+    const char *rule = "type='signal',interface='" OBD2_IFACE_NAME "',member='" OBD2_SIGNAL_DATA "'";
     dbus_bus_add_match(g_conn, rule, &err);
     if (dbus_error_is_set(&err)) {
         fprintf(stderr, "[ipc_obd2] add_match failed: %s\n", err.message);
@@ -112,13 +134,18 @@ int ipc_obd2_init(const char *bus_address,
     return 0;
 }
 
-int ipc_obd2_get_data(Encoder_Data_t *data)
+int ipc_obd2_get_data(Obd2_Data_t *data)
 {
     if (!data) return -1;
     pthread_mutex_lock(&g_data_mutex);
     *data = g_data;
     pthread_mutex_unlock(&g_data_mutex);
     return 0;
+}
+
+int ipc_obd2_is_connected(void)
+{
+    return g_service_connected;
 }
 
 void ipc_obd2_dispatch(int timeout_ms)

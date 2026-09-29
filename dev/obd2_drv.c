@@ -1,16 +1,18 @@
 /*
  * obd2_drv.c — OBD-II 诊断驱动实现（SocketCAN）
  *
- * 通过 CAN 总线对 OBD-II ECU 轮询 PID 数据：
+ * 通过 SocketCAN（can0）按 SAE J1979 协议轮询 OBD-II ECU：
  *   PID 0x0C — 发动机转速 (RPM)
  *   PID 0x0D — 车速 (km/h)
  *   PID 0x05 — 冷却液温度 (°C)
  *   PID 0x11 — 节气门位置 (%)
  *   PID 0x04 — 发动机负荷 (%)
+ *   （挡位 gear / 驻车制动 handbrake 属扩展字段，由上层模拟器注入，
+ *     默认 0，不通过标准 PID 轮询解析）
  *
  * 双线程设计：
  *   - TX 线程：每 50ms 轮询一个 PID
- *   - RX 线程：接收并解析 ECU 响应
+ *   - RX 线程：接收并解析 ECU 响应，维护 Obd2_Data_t
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -189,10 +191,11 @@ static void *rx_thread(void *arg)
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 timeout_count++;
                 if (timeout_count > 3) {
-                    /* 连续超时标记断连 */
+                    /* 连续超时标记断连，状态回到 CONNECTING */
                     pthread_mutex_lock(&drv->data_mutex);
                     drv->obd2.connected = 0;
                     pthread_mutex_unlock(&drv->data_mutex);
+                    drv->state = OBD2_STATE_CONNECTING;
                     timeout_count = 0;
                 }
                 continue;
@@ -209,14 +212,11 @@ static void *rx_thread(void *arg)
 
             pthread_mutex_lock(&drv->data_mutex);
             drv->obd2.connected = 1;
-            if (parse_obd2_response(&frame, &drv->obd2) == 0) {
-                /* 映射到 Encoder_Data_t 兼容原有接口 */
-                drv->encoder.count     = (int16_t)drv->obd2.rpm;
-                drv->encoder.speed_rpm = drv->obd2.speed_kmh;
-                drv->encoder.angle     = drv->obd2.throttle_pct;
-                drv->encoder.dir       = 0;
-            }
+            parse_obd2_response(&frame, &drv->obd2);
             pthread_mutex_unlock(&drv->data_mutex);
+            if (drv->state == OBD2_STATE_CONNECTING) {
+                drv->state = OBD2_STATE_RUNNING;   /* 首个有效响应，进入运行态 */
+            }
         }
     }
 
@@ -238,7 +238,7 @@ int obd2_drv_init(obd2_drv_t *drv)
     }
 
     drv->running = true;
-    drv->state   = OBD2_STATE_RUNNING;
+    drv->state   = OBD2_STATE_CONNECTING;   /* SocketCAN 已就绪，等待 ECU 首次响应 */
 
     if (pthread_create(&drv->tx_tid, NULL, tx_thread, drv) != 0) {
         perror("[obd2] tx_thread");
@@ -260,18 +260,7 @@ int obd2_drv_init(obd2_drv_t *drv)
     return 0;
 }
 
-int obd2_drv_get_encoder(obd2_drv_t *drv, Encoder_Data_t *enc)
-{
-    if (!drv || !enc) return -1;
-
-    pthread_mutex_lock(&drv->data_mutex);
-    *enc = drv->encoder;
-    pthread_mutex_unlock(&drv->data_mutex);
-
-    return 0;
-}
-
-int obd2_drv_get_obd2(obd2_drv_t *drv, Obd2_Data_t *data)
+int obd2_drv_get_data(obd2_drv_t *drv, Obd2_Data_t *data)
 {
     if (!drv || !data) return -1;
 
@@ -280,6 +269,12 @@ int obd2_drv_get_obd2(obd2_drv_t *drv, Obd2_Data_t *data)
     pthread_mutex_unlock(&drv->data_mutex);
 
     return 0;
+}
+
+obd2_state_t obd2_drv_get_state(obd2_drv_t *drv)
+{
+    if (!drv) return OBD2_STATE_ERROR;
+    return drv->state;
 }
 
 void obd2_drv_deinit(obd2_drv_t *drv)

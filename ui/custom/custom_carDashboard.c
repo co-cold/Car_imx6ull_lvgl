@@ -12,7 +12,7 @@ static bool anim_running = false, blink_phase = false;
 typedef enum {
     IND_TURN_L = 1<<0, IND_TURN_R = 1<<1, IND_FRONT_FOG = 1<<2,
     IND_REAR_FOG = 1<<3, IND_HIGH_BEAM = 1<<4, IND_ABS = 1<<5,
-    IND_ACC = 1<<6, IND_SEATBELT = 1<<7
+    IND_HANDBRAKE = 1<<6, IND_SEATBELT = 1<<7
 } ind_bit_t;
 static uint8_t ind_state = 0;
 
@@ -48,9 +48,9 @@ static void blink_cb(lv_timer_t *t) {
         }
     }
 
-    /* 常亮组：安全带、ACC */
+    /* 常亮组：安全带、驻车制动(手刹) */
     ind_map_t non_blink_maps[] = {
-        IND_MAP(Seatbelt, IND_SEATBELT), IND_MAP(ACC, IND_ACC)
+        IND_MAP(Seatbelt, IND_SEATBELT), IND_MAP(handbrake, IND_HANDBRAKE)
     };
     for (size_t i = 0; i < sizeof(non_blink_maps)/sizeof(non_blink_maps[0]); i++) {
         if (*non_blink_maps[i].obj) {
@@ -127,7 +127,7 @@ static void start_animation(void) {
     /* 初始化：隐藏所有指示灯 */
     ind_map_t all_maps[] = {
         IND_MAP(turnL, 0), IND_MAP(turnR, 0), IND_MAP(FrontFog, 0),
-        IND_MAP(RearFog, 0), IND_MAP(HighBeam, 0), IND_MAP(ACC, 0),
+        IND_MAP(RearFog, 0), IND_MAP(HighBeam, 0), IND_MAP(handbrake, 0),
         IND_MAP(Seatbelt, 0), IND_MAP(AbsOn, 0), IND_MAP(AbsOff, 0)
     };
     for (size_t i = 0; i < sizeof(all_maps)/sizeof(all_maps[0]); i++) {
@@ -138,7 +138,6 @@ static void start_animation(void) {
     set_ind(IND_TURN_L, true);
     set_ind(IND_FRONT_FOG, true);
     set_ind(IND_SEATBELT, true);
-    set_ind(IND_ACC, true);
     set_ind(IND_ABS, false);
 
     /* 闪烁定时器 */
@@ -199,6 +198,38 @@ void setup_meter_arc_image(lv_ui *ui)
 {
     lv_obj_add_event_cb(ui->screen_carDashboard_meter_cSpeed, meter_arc_img_event_cb, LV_EVENT_DRAW_PART_BEGIN, NULL);
     lv_obj_add_event_cb(ui->screen_carDashboard_meter_rSpeed, meter_arc_img_event_cb, LV_EVENT_DRAW_PART_BEGIN, NULL);
+}
+
+/* OBD2 挡位值 → 挡位字母映射：0=P -1=R 1~6=挡位 8=N */
+static const char *g_gear_text = "N";
+
+static void apply_gear_text(void)
+{
+    lv_ui *ui = g_ui;
+    if (!ui || !ui->screen_carDashboard_label_gear) return;
+    lv_label_set_text(ui->screen_carDashboard_label_gear, g_gear_text);
+}
+
+void car_dashboard_set_gear(int gear)
+{
+    switch (gear) {
+        case 0:  g_gear_text = "P"; break;
+        case -1: g_gear_text = "R"; break;
+        case 1:  g_gear_text = "1"; break;
+        case 2:  g_gear_text = "2"; break;
+        case 3:  g_gear_text = "3"; break;
+        case 4:  g_gear_text = "4"; break;
+        case 5:  g_gear_text = "5"; break;
+        case 6:  g_gear_text = "6"; break;
+        case 8:  g_gear_text = "N"; break;
+        default: g_gear_text = "N"; break;
+    }
+    apply_gear_text();
+}
+
+void car_dashboard_set_handbrake(bool on)
+{
+    set_ind(IND_HANDBRAKE, on);
 }
 
 /* ========== 公开 API ========== */

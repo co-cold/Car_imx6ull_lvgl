@@ -49,6 +49,8 @@ typedef struct {
     float    vehicle_speed_kmh;            // OBD 车速（km/h）
     float    engine_rpm;                   // 发动机转速（RPM）
     float    throttle_pct;                 // 节气门位置（%）
+    int      gear;                         // 挡位 (0=空挡, 1~6, -1=R)
+    int      handbrake;                    // 驻车制动 (0=未拉, 1=拉起)
 
     /* —— 碰撞风险 —— */
     bool     collision_risk;               // true = 有碰撞风险
