@@ -26,10 +26,6 @@ int  ipc_obd2_get_data(Obd2_Data_t *data);
 /* 查询 OBD-II 服务是否已连接 */
 int  ipc_obd2_is_connected(void);
 
-/* 处理 D-Bus 事件（在 LVGL 主循环中周期调用） */
-void ipc_obd2_dispatch(int timeout_ms);
-
-/* 释放资源 */
 void ipc_obd2_deinit(void);
 
 #endif

@@ -27,8 +27,6 @@ int  ipc_uwb_is_connected(void);
 
 void ipc_uwb_set_status_callback(ipc_uwb_status_cb_t cb, void *user_data);
 
-void ipc_uwb_dispatch(int timeout_ms);
-
 void ipc_uwb_deinit(void);
 
 #endif

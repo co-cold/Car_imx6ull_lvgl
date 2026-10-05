@@ -21,8 +21,6 @@ int  ipc_mpu6050_init(const char *bus_address,
 
 int  ipc_mpu6050_get_data(Mpu6050_Data_t *data);
 
-void ipc_mpu6050_dispatch(int timeout_ms);
-
 void ipc_mpu6050_deinit(void);
 
 #endif

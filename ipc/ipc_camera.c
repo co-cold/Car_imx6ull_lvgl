@@ -15,8 +15,6 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 
-#define SHM_NAME "/lvgl_camera_frame"
-
 static DBusConnection *g_conn = NULL;
 static int   g_shm_fd = -1;
 static void *g_shm_ptr = NULL;
@@ -24,6 +22,8 @@ static int   g_frame_size = 0;
 static ipc_camera_frame_cb_t g_user_cb = NULL;
 static void *g_user_data = NULL;
 static int   g_service_connected = 0;
+
+static void ipc_camera_dispatch(int timeout_ms);
 
 static DBusHandlerResult filter_cb(DBusConnection *conn, DBusMessage *msg, void *data)
 {
@@ -63,7 +63,7 @@ static DBusHandlerResult filter_cb(DBusConnection *conn, DBusMessage *msg, void 
                         g_shm_ptr = NULL;
                     }
                     if (g_shm_fd >= 0) { close(g_shm_fd); g_shm_fd = -1; }
-                    g_shm_fd = shm_open(SHM_NAME, O_RDONLY, 0666);
+                    g_shm_fd = shm_open(CAMERA_SHM_NAME, O_RDONLY, 0666);
                     if (g_shm_fd >= 0) {
                         g_shm_ptr = mmap(NULL, g_frame_size, PROT_READ,
                                          MAP_SHARED, g_shm_fd, 0);
@@ -116,13 +116,14 @@ int ipc_camera_init(const char *bus_address,
         return -1;
     }
 
-    /* 等待 camera_service 上线 */
-    if (ipc_base_wait_for_service(g_conn, CAMERA_SERVICE_NAME, 25) == 0)
+    /* 快速检查：camera_service 可能尚未完成 V4L2 初始化，
+       真正的等待放在 ipc_camera_start() 中 */
+    if (ipc_base_wait_for_service(g_conn, CAMERA_SERVICE_NAME, 3) == 0)
         g_service_connected = 1;
     else
-        fprintf(stderr, "[ipc_camera] WARNING: camera_service not found after 500ms\n");
+        printf("[ipc_camera] camera_service not ready yet, will wait on start\n");
 
-    g_shm_fd = shm_open(SHM_NAME, O_RDONLY, 0666);
+    g_shm_fd = shm_open(CAMERA_SHM_NAME, O_RDONLY, 0666);
     if (g_shm_fd < 0) {
         fprintf(stderr, "[ipc_camera] shm_open failed, will retry on start\n");
     } else {
@@ -140,27 +141,16 @@ int ipc_camera_init(const char *bus_address,
 
     printf("[ipc_camera] initialized, %dx%d, frame_size=%d\n",
            width, height, g_frame_size);
-    return 0;
-}
 
-static int send_method(const char *method)
-{
-    if (!g_conn) return -1;
+    ipc_base_register_dispatch(ipc_camera_dispatch);
 
-    DBusMessage *msg = dbus_message_new_method_call(
-        CAMERA_SERVICE_NAME, CAMERA_OBJECT_PATH, CAMERA_IFACE_NAME, method);
-    if (!msg) return -1;
-
-    dbus_connection_send(g_conn, msg, NULL);
-    dbus_connection_flush(g_conn);
-    dbus_message_unref(msg);
     return 0;
 }
 
 int ipc_camera_start(void)
 {
     if (g_shm_fd < 0) {
-        g_shm_fd = shm_open(SHM_NAME, O_RDONLY, 0666);
+        g_shm_fd = shm_open(CAMERA_SHM_NAME, O_RDONLY, 0666);
         if (g_shm_fd >= 0) {
             g_shm_ptr = mmap(NULL, g_frame_size, PROT_READ,
                              MAP_SHARED, g_shm_fd, 0);
@@ -170,16 +160,40 @@ int ipc_camera_start(void)
             }
         }
     }
-    return send_method(CAMERA_METHOD_START);
+
+    /* V4L2 初始化在 i.MX6ULL 上需 2+ 秒，必须等 service D-Bus 注册完成 */
+    if (ipc_base_wait_for_service(g_conn, CAMERA_SERVICE_NAME, 200) != 0) {
+        fprintf(stderr, "[ipc_camera] camera_service not available\n");
+        return -1;
+    }
+
+    return ipc_base_send_simple(g_conn,
+        CAMERA_SERVICE_NAME, CAMERA_OBJECT_PATH, CAMERA_IFACE_NAME,
+        CAMERA_METHOD_START);
 }
 
 int ipc_camera_stop(void)
 {
-    return send_method(CAMERA_METHOD_STOP);
+    return ipc_base_send_simple(g_conn,
+        CAMERA_SERVICE_NAME, CAMERA_OBJECT_PATH, CAMERA_IFACE_NAME,
+        CAMERA_METHOD_STOP);
 }
 
 int ipc_camera_get_frame(uint8_t *dst, int max_size)
 {
+    /* 懒加载重试：共享内存可能在 init 时尚未就绪 */
+    if (!g_shm_ptr && g_frame_size > 0) {
+        g_shm_fd = shm_open(CAMERA_SHM_NAME, O_RDONLY, 0666);
+        if (g_shm_fd >= 0) {
+            g_shm_ptr = mmap(NULL, g_frame_size, PROT_READ,
+                             MAP_SHARED, g_shm_fd, 0);
+            if (g_shm_ptr == MAP_FAILED) {
+                close(g_shm_fd);
+                g_shm_fd = -1;
+                g_shm_ptr = NULL;
+            }
+        }
+    }
     if (!g_shm_ptr || !dst) return -1;
 
     int copy_size = g_frame_size < max_size ? g_frame_size : max_size;
@@ -195,6 +209,8 @@ void ipc_camera_dispatch(int timeout_ms)
 
 void ipc_camera_deinit(void)
 {
+    ipc_base_unregister_dispatch(ipc_camera_dispatch);
+
     if (g_shm_ptr && g_shm_ptr != MAP_FAILED)
         munmap(g_shm_ptr, g_frame_size);
     if (g_shm_fd >= 0)

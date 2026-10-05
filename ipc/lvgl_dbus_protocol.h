@@ -18,6 +18,10 @@
 /* ======== 总线地址 ======== */
 #define PROTO_BUS_ADDRESS "unix:path=/tmp/lvgl-dbus-session"
 
+/* ======== 共享内存对象名（IPC 客户端和服务端统一引用，避免重复定义） ======== */
+#define CAMERA_SHM_NAME "/lvgl_camera_frame"
+#define MEDIA_SHM_NAME  "/lvgl_video_frame"
+
 /* ================================================================
  * Camera 协议
  * ================================================================ */

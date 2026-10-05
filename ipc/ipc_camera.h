@@ -30,8 +30,6 @@ int ipc_camera_stop(void);
 
 int ipc_camera_get_frame(uint8_t *dst, int max_size);
 
-void ipc_camera_dispatch(int timeout_ms);
-
 void ipc_camera_deinit(void);
 
 #endif

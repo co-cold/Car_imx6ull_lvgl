@@ -167,6 +167,20 @@ static void screen_home_btn_cam_event_handler (lv_event_t *e)
     }
 }
 
+static void screen_home_btn_carTrain_event_handler (lv_event_t *e)
+{
+    lv_event_code_t code = lv_event_get_code(e);
+    switch (code) {
+    case LV_EVENT_CLICKED:
+    {
+        ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain, guider_ui.screen_carTrain_del, &guider_ui.screen_home_del, setup_scr_screen_carTrain, LV_SCR_LOAD_ANIM_FADE_ON, 200, 200, false, true);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
 void events_init_screen_home (lv_ui *ui)
 {
     lv_obj_add_event_cb(ui->screen_home, screen_home_event_handler, LV_EVENT_ALL, ui);
@@ -178,4 +192,5 @@ void events_init_screen_home (lv_ui *ui)
     lv_obj_add_event_cb(ui->screen_home_btn_weather, screen_home_btn_weather_event_handler, LV_EVENT_ALL, ui);
     lv_obj_add_event_cb(ui->screen_home_btn_clock, screen_home_btn_clock_event_handler, LV_EVENT_ALL, ui);
     lv_obj_add_event_cb(ui->screen_home_btn_cam, screen_home_btn_cam_event_handler, LV_EVENT_ALL, ui);
+    lv_obj_add_event_cb(ui->screen_home_btn_carTrain, screen_home_btn_carTrain_event_handler, LV_EVENT_ALL, ui);
 }

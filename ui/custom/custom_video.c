@@ -55,9 +55,32 @@ void custom_media_update_video_frame(lv_timer_t *timer) {
     frame_count++;
 
     if (frame_count % 12 == 0) {
-        if (custom_media_get_state() != 1) {
+        int state = 0;
+        double position = 0.0, duration = 0.0;
+        ipc_media_get_playback_info(&state, &position, &duration);
+
+        if (state != 1) {
             frame_count = 0;
             return;
+        }
+
+        /* 用同一组数据更新进度条和时间，避免再发 D-Bus */
+        MediaContext *stx = custom_media_get_context();
+        if (stx->ui) {
+            if (stx->ui->screen_video_bar_time && duration > 0) {
+                int progress = (int)(position / duration * 100);
+                lv_bar_set_value(stx->ui->screen_video_bar_time, progress, LV_ANIM_OFF);
+            }
+            if (stx->ui->screen_video_label_progressTime) {
+                char time_str[32];
+                int pos_min = (int)(position / 60);
+                int pos_sec = (int)(position - pos_min * 60);
+                int dur_min = (int)(duration / 60);
+                int dur_sec = (int)(duration - dur_min * 60);
+                snprintf(time_str, sizeof(time_str), "%02d:%02d/%02d:%02d",
+                         pos_min, pos_sec, dur_min, dur_sec);
+                lv_label_set_text(stx->ui->screen_video_label_progressTime, time_str);
+            }
         }
     }
 
@@ -76,10 +99,6 @@ void custom_media_update_video_frame(lv_timer_t *timer) {
         lv_img_set_src(ctx->ui->screen_video_img_video, &video_img_dsc);
         lv_obj_invalidate(ctx->ui->screen_video_img_video);
     }
-
-    if (frame_count % 12 == 0) {
-        custom_media_update_video_stats();
-    }
 }
 
 void custom_media_update_video_stats(void) {
@@ -89,6 +108,7 @@ void custom_media_update_video_stats(void) {
     int state = 0;
     double position = 0.0, duration = 0.0;
     ipc_media_get_playback_info(&state, &position, &duration);
+    (void)state;
 
     if (ctx->ui->screen_video_bar_time && duration > 0) {
         int progress = (int)(position / duration * 100);

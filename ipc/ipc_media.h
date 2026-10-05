@@ -14,37 +14,27 @@ typedef void (*ipc_media_complete_cb_t)(void *user_data);
 typedef void (*ipc_media_frame_cb_t)(uint32_t seq, uint32_t size, uint64_t timestamp,
                                      uint32_t width, uint32_t height, void *user_data);
 
-int ipc_media_init(const char *bus_address);
+int ipc_media_init(const char *bus_address,
+                   int video_width, int video_height,
+                   ipc_media_complete_cb_t complete_cb, void *complete_data,
+                   ipc_media_frame_cb_t frame_cb, void *frame_data);
 
 void ipc_media_deinit(void);
 
-void ipc_media_dispatch(int timeout_ms);
+int ipc_media_play_music(const char *file_path);
+int ipc_media_stop_music(void);
+int ipc_media_pause_music(void);
+int ipc_media_resume_music(void);
+int ipc_media_seek(double position);
+int ipc_media_get_position(double *position);
+int ipc_media_get_duration(double *duration);
+int ipc_media_get_state(int *state);
 
-/* 播放完成回调（音乐播放结束通知） */
-void ipc_media_set_complete_callback(ipc_media_complete_cb_t cb, void *user_data);
-
-/* 视频帧就绪回调 */
-void ipc_media_set_frame_callback(ipc_media_frame_cb_t cb, void *user_data);
-
-/* ─── 音频播放 ─── */
-int ipc_media_play_audio(const char *file);
-int ipc_media_pause(void);
-int ipc_media_resume(void);
-int ipc_media_stop(void);
-int ipc_media_seek(double seconds);
-
-/* ─── 视频播放 ─── */
-int ipc_media_play_video(const char *file, int width, int height);
-
-/* ─── 合并查询：一次调用获取 state + position + duration ─── */
+/* 合并查询：一次 D-Bus 调用返回 state + position + duration，减少延迟 */
 int ipc_media_get_playback_info(int *state, double *position, double *duration);
 
-/* ─── 单独查询（兼容旧接口） ─── */
-double ipc_media_get_position(void);
-double ipc_media_get_duration(void);
-int    ipc_media_get_state(void);
-
-/* ─── 视频帧获取 ─── */
+int ipc_media_play_video(const char *file_path, uint32_t width, uint32_t height);
+int ipc_media_stop_video(void);
 int ipc_media_get_video_frame(uint8_t *dst, int max_size);
 
 #endif

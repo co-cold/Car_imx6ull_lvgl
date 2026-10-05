@@ -21,6 +21,8 @@ static void                 *g_status_user_data = NULL;
 static int                   g_connected = 0;
 static int                   g_service_connected = 0;
 
+static void ipc_uwb_dispatch(int timeout_ms);
+
 static DBusHandlerResult filter_cb(DBusConnection *conn, DBusMessage *msg, void *data)
 {
     (void)conn;
@@ -148,6 +150,7 @@ int ipc_uwb_init(const char *bus_address,
     g_user_data = user_data;
 
     printf("[ipc_uwb] initialized, connected to %s\n", bus_address);
+    ipc_base_register_dispatch(ipc_uwb_dispatch);
     return 0;
 }
 
@@ -179,6 +182,7 @@ void ipc_uwb_dispatch(int timeout_ms)
 
 void ipc_uwb_deinit(void)
 {
+    ipc_base_unregister_dispatch(ipc_uwb_dispatch);
     ipc_base_disconnect(&g_conn, filter_cb);
     pthread_mutex_destroy(&g_data_mutex);
     printf("[ipc_uwb] deinitialized\n");

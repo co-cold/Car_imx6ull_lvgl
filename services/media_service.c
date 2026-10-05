@@ -18,7 +18,7 @@
 
 #include "player_core.h"
 #include "ipc/lvgl_dbus_protocol.h"
-#define SHM_NAME       "/lvgl_video_frame"
+#define SHM_NAME       MEDIA_SHM_NAME
 
 static volatile int g_running = 1;
 static DBusConnection *g_conn = NULL;

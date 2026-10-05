@@ -50,7 +50,7 @@ void setup_scr_screen_music(lv_ui *ui)
     //Write codes screen_music_img_music
     ui->screen_music_img_music = lv_img_create(ui->screen_music_cont_music);
     lv_obj_add_flag(ui->screen_music_img_music, LV_OBJ_FLAG_CLICKABLE);
-    lv_img_set_src(ui->screen_music_img_music, &_1725420839434_alpha_250x250);
+    lv_img_set_src(ui->screen_music_img_music, &_musicack_alpha_250x250);
     lv_img_set_pivot(ui->screen_music_img_music, 50,50);
     lv_img_set_angle(ui->screen_music_img_music, 0);
     lv_obj_set_pos(ui->screen_music_img_music, 30, 30);
@@ -365,8 +365,8 @@ void setup_scr_screen_music(lv_ui *ui)
     ui->screen_music_list_music_item0 = lv_list_add_btn(ui->screen_music_list_music, LV_SYMBOL_AUDIO, "歌曲1");
     ui->screen_music_list_music_item1 = lv_list_add_btn(ui->screen_music_list_music, LV_SYMBOL_AUDIO, "歌曲2");
     ui->screen_music_list_music_item2 = lv_list_add_btn(ui->screen_music_list_music, LV_SYMBOL_AUDIO, "歌曲3");
-    lv_obj_set_pos(ui->screen_music_list_music, 0, 25);
-    lv_obj_set_size(ui->screen_music_list_music, 800, 275);
+    lv_obj_set_pos(ui->screen_music_list_music, 0, 30);
+    lv_obj_set_size(ui->screen_music_list_music, 800, 270);
     lv_obj_set_scrollbar_mode(ui->screen_music_list_music, LV_SCROLLBAR_MODE_ON);
 
     //Write style state: LV_STATE_DEFAULT for &style_screen_music_list_music_main_main_default
@@ -439,7 +439,7 @@ void setup_scr_screen_music(lv_ui *ui)
     lv_obj_set_style_pad_all(ui->screen_music_btn_closeList, 0, LV_STATE_DEFAULT);
     lv_obj_set_width(ui->screen_music_btn_closeList_label, LV_PCT(100));
     lv_obj_set_pos(ui->screen_music_btn_closeList, 0, 0);
-    lv_obj_set_size(ui->screen_music_btn_closeList, 800, 25);
+    lv_obj_set_size(ui->screen_music_btn_closeList, 800, 35);
 
     //Write style for screen_music_btn_closeList, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
     lv_obj_set_style_bg_opa(ui->screen_music_btn_closeList, 91, LV_PART_MAIN|LV_STATE_DEFAULT);

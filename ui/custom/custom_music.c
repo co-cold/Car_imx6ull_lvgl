@@ -2,9 +2,6 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <unistd.h>
-#include <sys/types.h>
-#include <signal.h>
-#include <sys/wait.h>
 #include "custom_media.h"
 #include "ipc_media.h"
 #include "playlist.h"
@@ -141,7 +138,7 @@ void custom_media_init_music(void) {
 
     /* 重置封面图为默认，避免 playlist_clear 后野指针导致乱码 */
     if (ctx->ui && ctx->ui->screen_music_img_music) {
-        lv_img_set_src(ctx->ui->screen_music_img_music, &_1725420839434_alpha_250x250);
+        lv_img_set_src(ctx->ui->screen_music_img_music, &_musicack_alpha_250x250);
     }
 
     if (!ctx->audio_playlist) {
@@ -227,7 +224,7 @@ static void custom_media_update_song_info(void) {
             cover_dsc.data = item->cover_data;
             lv_img_set_src(ctx->ui->screen_music_img_music, &cover_dsc);
         } else {
-            lv_img_set_src(ctx->ui->screen_music_img_music, &_1725420839434_alpha_250x250);
+            lv_img_set_src(ctx->ui->screen_music_img_music, &_musicack_alpha_250x250);
         }
         lv_obj_clear_flag(ctx->ui->screen_music_img_music, LV_OBJ_FLAG_HIDDEN);
     }
@@ -248,7 +245,7 @@ void custom_media_update_ui_display(void) {
 }
 
 int custom_media_play_audio(const char *file) {
-    return ipc_media_play_audio(file);
+    return ipc_media_play_music(file);
 }
 
 int custom_media_play_song_by_index(int idx) {
@@ -262,7 +259,7 @@ int custom_media_play_song_by_index(int idx) {
 
     playlist_set_current_idx(ctx->audio_playlist, idx);
 
-    int result = ipc_media_play_audio(item->file_path);
+    int result = ipc_media_play_music(item->file_path);
 
     if (ctx->ui) {
         PlaylistItem *cur = playlist_get_current_item(ctx->audio_playlist);
@@ -286,7 +283,7 @@ int custom_media_play_next(void) {
     if (result >= 0) {
         PlaylistItem *item = playlist_get_current_item(ctx->audio_playlist);
         if (item) {
-            result = ipc_media_play_audio(item->file_path);
+            result = ipc_media_play_music(item->file_path);
         }
     }
 
@@ -312,7 +309,7 @@ int custom_media_play_prev(void) {
     if (result >= 0) {
         PlaylistItem *item = playlist_get_current_item(ctx->audio_playlist);
         if (item) {
-            result = ipc_media_play_audio(item->file_path);
+            result = ipc_media_play_music(item->file_path);
         }
     }
 

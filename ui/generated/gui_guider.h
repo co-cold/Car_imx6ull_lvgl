@@ -238,6 +238,37 @@ typedef struct
 	bool screen_ai_del;
 	lv_obj_t *screen_carTrain;
 	bool screen_carTrain_del;
+	lv_obj_t *screen_carTrain_cont_main;
+	lv_obj_t *screen_carTrain_cont_login;
+	lv_obj_t *screen_carTrain_label_stdPwd;
+	lv_obj_t *screen_carTrain_label_stdNum;
+	lv_obj_t *screen_carTrain_ta_stdPwd;
+	lv_obj_t *screen_carTrain_ta_stdNum;
+	lv_obj_t *screen_carTrain_btn_login;
+	lv_obj_t *screen_carTrain_btn_login_label;
+	lv_obj_t *screen_carTrain_btn_switch;
+	lv_obj_t *screen_carTrain_btn_switch_label;
+	lv_obj_t *screen_carTrain_label_title;
+	lv_obj_t *screen_carTrain_tileview_project;
+	lv_obj_t *screen_carTrain_tileview_project_tile_01;
+	lv_obj_t *screen_carTrain_tileview_project_tile_02;
+	lv_obj_t *screen_carTrain_tileview_project_tile_03;
+	lv_obj_t *screen_carTrain_tileview_project_tile_04;
+	lv_obj_t *screen_carTrain_tileview_project_tile_05;
+	lv_obj_t *screen_carTrain_label_proTitle01;
+	lv_obj_t *screen_carTrain_cont_proMain01;
+	lv_obj_t *screen_carTrain_label_proTile02;
+	lv_obj_t *screen_carTrain_cont_proMain02;
+	lv_obj_t *screen_carTrain_label_proTile03;
+	lv_obj_t *screen_carTrain_cont_proMain03;
+	lv_obj_t *screen_carTrain_label_proTile04;
+	lv_obj_t *screen_carTrain_cont_proMain04;
+	lv_obj_t *screen_carTrain_label_proTile05;
+	lv_obj_t *screen_carTrain_cont_proTile05;
+	lv_obj_t *screen_carTrain_label_projectNum2;
+	lv_obj_t *screen_carTrain_label_projectNum1;
+	lv_obj_t *screen_carTrain_btn_carTrainBK;
+	lv_obj_t *screen_carTrain_btn_carTrainBK_label;
 	lv_obj_t *g_kb_top_layer;
 }lv_ui;
 
@@ -272,7 +303,7 @@ void setup_scr_screen_carDashboard(lv_ui *ui);
 void setup_scr_screen_map(lv_ui *ui);
 void setup_scr_screen_ai(lv_ui *ui);
 void setup_scr_screen_carTrain(lv_ui *ui);
-LV_IMG_DECLARE(_1694234191268_alpha_800x480);
+LV_IMG_DECLARE(_homeBack_alpha_800x480);
 
 LV_IMG_DECLARE(_videoplayer_100x100);
 
@@ -327,7 +358,7 @@ LV_IMG_DECLARE(_weather_3_alpha_150x150);
 LV_IMG_DECLARE(_weather_24_alpha_150x150);
 
 LV_IMG_DECLARE(_musicBack2l1_800x480);
-LV_IMG_DECLARE(_1725420839434_alpha_250x250);
+LV_IMG_DECLARE(_musicack_alpha_250x250);
 
 LV_IMG_DECLARE(_musicBack2l1_800x300);
 LV_IMG_DECLARE(_noVideo_alpha_800x450);
@@ -360,6 +391,8 @@ LV_IMG_DECLARE(_TurnSignalR_alpha_60x60);
 LV_IMG_DECLARE(_TurnSignalL_alpha_60x60);
 LV_IMG_DECLARE(_handbrake_alpha_54x45);
 LV_IMG_DECLARE(_weatherBK_alpha_800x480);
+
+LV_IMG_DECLARE(_btn_20x20);
 
 LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_18)
 LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_40)

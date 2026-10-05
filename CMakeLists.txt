@@ -136,6 +136,7 @@ set(FUSION_SOURCES
 set(AUDIO_MIXER_SOURCES "${PROJECT_SOURCE_DIR}/dev/audio/alsa_mixer.c")
 # IPC 层源文件
 file(GLOB_RECURSE IPC_SOURCES "${PROJECT_SOURCE_DIR}/ipc/*.c")
+file(GLOB_RECURSE SERVICE_SOURCES "${PROJECT_SOURCE_DIR}/services/service_manager.c")
 
 # 定义驱动源文件列表，包含LVGL的帧缓冲显示驱动和输入设备驱动
 set(DIRVER_SOURCES
@@ -155,6 +156,7 @@ add_executable(lvgl_demo
     ${DEV_SOURCES} # 外设（camera）
     ${FUSION_SOURCES} # 传感器融合 + 倒车训练
     ${IPC_SOURCES} # IPC 层
+    ${SERVICE_SOURCES} # 服务管理器
 )
 
 # 为my_gui_app可执行文件链接所需的库

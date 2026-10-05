@@ -20,7 +20,7 @@
 
 #include "camera_hardware.h"
 #include "ipc/lvgl_dbus_protocol.h"
-#define SHM_NAME       "/lvgl_camera_frame"
+#define SHM_NAME       CAMERA_SHM_NAME
 
 #define CAM_WIDTH   640
 #define CAM_HEIGHT  480

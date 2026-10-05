@@ -1,20 +1,18 @@
 #include "custom_cam.h"
 #include "ipc/ipc_camera.h"
 #include "ipc/lvgl_dbus_protocol.h"
+#include "services/service_manager.h"
 #include "gui_guider.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
 #include <unistd.h>
-#include <signal.h>
-#include <sys/wait.h>
 
 
 
 // 全局摄像头UI管理器
 static camera_ui_t *cam_ui = NULL;
-static pid_t g_camera_svc_pid = 0;
 
 // 状态转字符串函数
 const char* camera_ui_state_to_string(camera_ui_state_t state) {
@@ -37,16 +35,16 @@ static void camera_display_timer_cb(lv_timer_t *timer) {
     }
 
     if (ipc_camera_get_frame(camera_ui->display_buffer, camera_ui->buffer_size) == 0) {
-        lv_obj_invalidate(camera_ui->display_img);
+        lv_obj_invalidate(camera_ui->display_canvas);
     }
 }
 
 // 初始化摄像头UI
-camera_ui_t* camera_ui_init(lv_obj_t *display_img, const char *device, int width, int height, int fps) {
+camera_ui_t* camera_ui_init(lv_obj_t *display_canvas, const char *device, int width, int height, int fps) {
     printf("=== 初始化摄像头UI ===\n");
     
-    if (!display_img) {
-        printf("错误: 显示图片组件为空\n");
+    if (!display_canvas) {
+        printf("错误: Canvas 显示组件为空\n");
         return NULL;
     }
     
@@ -56,26 +54,11 @@ camera_ui_t* camera_ui_init(lv_obj_t *display_img, const char *device, int width
         camera_ui_deinit(cam_ui);
     }
 
-    // 先杀掉可能残留的旧 camera_service
-    if (g_camera_svc_pid > 0) {
-        kill(g_camera_svc_pid, SIGTERM);
-        waitpid(g_camera_svc_pid, NULL, 0);
-        g_camera_svc_pid = 0;
+    // 通过 service_manager 按需启动 camera_service
+    if (svc_start("camera") != 0) {
+        printf("错误: 无法启动 camera_service\n");
+        return NULL;
     }
-
-    // 拉起 camera_service 进程
-    pid_t pid = fork();
-    if (pid == 0) {
-        execl("./camera_service", "camera_service", NULL);
-        perror("execl camera_service");
-        _exit(1);
-    } else if (pid > 0) {
-        g_camera_svc_pid = pid;
-        printf("camera_service started, pid=%d\n", pid);
-    }
-
-    // 等待 camera_service 初始化完成（硬件 + D-Bus 注册）
-    usleep(1000000);
 
     // 初始化 IPC 连接
     if (ipc_camera_init(PROTO_BUS_ADDRESS, width, height, NULL, NULL) != 0) {
@@ -93,7 +76,9 @@ camera_ui_t* camera_ui_init(lv_obj_t *display_img, const char *device, int width
     camera_ui->state = CAMERA_UI_IDLE;
     
     // 计算缓冲区大小
-    camera_ui->buffer_size = width * height * 2;  // RGB565
+    camera_ui->buffer_size = width * height * 2;
+    camera_ui->width  = width;
+    camera_ui->height = height;
     
     // 分配显示缓冲区
     camera_ui->display_buffer = malloc(camera_ui->buffer_size);
@@ -106,12 +91,12 @@ camera_ui_t* camera_ui_init(lv_obj_t *display_img, const char *device, int width
     // 初始化为黑色
     memset(camera_ui->display_buffer, 0, camera_ui->buffer_size);
     
-    // 设置canvas并恢复显示（deinit时隐藏了）
-    camera_ui->display_img = display_img;
-    lv_obj_clear_flag(display_img, LV_OBJ_FLAG_HIDDEN);
-    
-    // 为canvas设置缓冲区，直接操作像素数据
-    lv_canvas_set_buffer(display_img, camera_ui->display_buffer, width, height, LV_IMG_CF_TRUE_COLOR);
+    // 初始显示黑色
+    camera_ui->display_canvas = display_canvas;
+    lv_obj_clear_flag(display_canvas, LV_OBJ_FLAG_HIDDEN);
+
+    lv_canvas_set_buffer(display_canvas, camera_ui->display_buffer,
+                         width, height, LV_IMG_CF_TRUE_COLOR);
     
     // 创建显示更新定时器
     camera_ui->update_timer = lv_timer_create(camera_display_timer_cb, 30, camera_ui); 
@@ -120,8 +105,8 @@ camera_ui_t* camera_ui_init(lv_obj_t *display_img, const char *device, int width
     cam_ui = camera_ui;  // 保存全局实例
     
     printf("摄像头UI初始化完成，状态=%s\n", camera_ui_state_to_string(camera_ui->state));
-    printf("图片组件地址: %p, 缓冲区地址: %p\n", 
-           (void*)display_img, (void*)camera_ui->display_buffer);
+    printf("Canvas 地址: %p, 缓冲区地址: %p\n", 
+           (void*)display_canvas, (void*)camera_ui->display_buffer);
     
     return camera_ui;
 }
@@ -157,8 +142,8 @@ void camera_ui_deinit(camera_ui_t *camera_ui) {
     }
     
     // 3. 先隐藏canvas，避免后续LVGL刷新访问已释放的缓冲区
-    if (camera_ui->display_img) {
-        lv_obj_add_flag(camera_ui->display_img, LV_OBJ_FLAG_HIDDEN);
+    if (camera_ui->display_canvas) {
+        lv_obj_add_flag(camera_ui->display_canvas, LV_OBJ_FLAG_HIDDEN);
         printf("已隐藏canvas\n");
     }
 
@@ -169,7 +154,7 @@ void camera_ui_deinit(camera_ui_t *camera_ui) {
     }
     
     // 5. 清空canvas引用
-    camera_ui->display_img = NULL;
+    camera_ui->display_canvas = NULL;
 
     // 6. 记录状态（free前必须保存）
     camera_ui_state_t old_state = camera_ui->state;
@@ -184,21 +169,8 @@ void camera_ui_deinit(camera_ui_t *camera_ui) {
     // 7. IPC 反初始化
     ipc_camera_deinit();
 
-    // 8. 杀掉 camera_service 进程
-    if (g_camera_svc_pid > 0) {
-        kill(g_camera_svc_pid, SIGKILL);
-        int retries = 20;
-        while (retries-- > 0) {
-            if (waitpid(g_camera_svc_pid, NULL, WNOHANG) != 0)
-                break;
-            usleep(50000);
-        }
-        if (retries <= 0) {
-            printf("警告: camera_service 未响应，强制放弃\n");
-        }
-        printf("camera_service stopped, pid=%d\n", g_camera_svc_pid);
-        g_camera_svc_pid = 0;
-    }
+    // 8. 通过 service_manager 关闭 camera_service
+    svc_stop("camera");
 
     printf("摄像头UI反初始化完成 (状态=%s)\n",
            camera_ui_state_to_string(old_state));

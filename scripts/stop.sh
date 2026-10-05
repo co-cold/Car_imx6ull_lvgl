@@ -4,7 +4,8 @@
 echo "========== 关闭中 =========="
 
 for proc in lvgl_demo obd2_service camera_service media_service audio_service uwb_service mpu6050_service gdbserver; do
-    kill -9 $(pidof $proc) 2>/dev/null
+    killall -9 "$proc" 2>/dev/null
+    pidof "$proc" >/dev/null 2>&1 && kill -9 $(pidof "$proc") 2>/dev/null
 done
 
 # 不要杀系统 dbus-daemon，只清理我们创建的 D-Bus 会话

@@ -3,9 +3,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <unistd.h>
-#include <sys/types.h>
-#include <signal.h>
-#include <sys/wait.h>
 #include "custom_media.h"
 #include "ipc_media.h"
 #include "playlist.h"
@@ -15,11 +12,10 @@
 #include "gui_guider.h"
 #include "ipc_audio.h"
 #include "ipc/lvgl_dbus_protocol.h"
+#include "services/service_manager.h"
 
 static MediaContext g_media_ctx = {0};
-
-// 音乐服务进程管理
-static pid_t g_media_svc_pid = 0;
+static bool g_deinitialized = false;
 
 // 前向声明
 static void progress_update_callback(lv_timer_t *timer);
@@ -47,24 +43,21 @@ void custom_media_init(lv_ui *ui) {
     MediaContext *ctx = custom_media_get_context();
     if (!ui) return;
     ctx->ui = ui;
+    g_deinitialized = false;
     LOGD("custom_media_init: ui=%p\n", ctx->ui);
 
-    if (g_media_svc_pid <= 0) {
-        pid_t pid = fork();
-        if (pid == 0) {
-            execl("./media_service", "media_service", NULL);
-            perror("execl media_service");
-            _exit(1);
-        } else if (pid > 0) {
-            g_media_svc_pid = pid;
-            printf("[custom_media] media_service started pid=%d\n", pid);
-        }
+    /* 通过 service_manager 按需启动 media_service */
+    if (svc_start("media") != 0) {
+        fprintf(stderr, "[custom_media] Failed to start media_service\n");
+    }
 
-        if (ipc_media_init(PROTO_BUS_ADDRESS) == 0) {
-            ipc_media_set_complete_callback(on_playback_complete, ctx);
-        } else {
-            fprintf(stderr, "[custom_media] IPC Media init failed\n");
-        }
+    if (ipc_media_init(PROTO_BUS_ADDRESS,
+            VIDEO_WIDTH, VIDEO_HEIGHT,
+            on_playback_complete, ctx,
+            NULL, NULL) == 0) {
+        LOGD("custom_media_init: IPC Media init OK\n");
+    } else {
+        fprintf(stderr, "[custom_media] IPC Media init failed\n");
     }
 
     if (!ctx->audio_playlist) {
@@ -104,7 +97,9 @@ static void progress_update_callback(lv_timer_t *timer) {
 
     int state = 0;
     double pos = 0.0, duration = 0.0;
-    ipc_media_get_playback_info(&state, &pos, &duration);
+    ipc_media_get_state(&state);
+    ipc_media_get_position(&pos);
+    ipc_media_get_duration(&duration);
 
     if (state != 1) return;
 
@@ -180,31 +175,14 @@ void custom_media_cleanup_screen(void) {
 
     /* 退出时重置音乐封面为默认，避免 cover_dsc 野指针导致乱码 */
     if (!guider_ui.screen_music_del && ctx->ui && ctx->ui->screen_music_img_music) {
-        lv_img_set_src(ctx->ui->screen_music_img_music, &_1725420839434_alpha_250x250);
+        lv_img_set_src(ctx->ui->screen_music_img_music, &_musicack_alpha_250x250);
     }
 
-    ipc_media_stop();
+    ipc_media_stop_music();
 
     ctx->playback_just_finished = false;
     ctx->last_pos = 0.0;
     ctx->is_deinitializing = false;
-
-    /* 关闭多媒体界面时停止 media_service 进程 */
-    if (g_media_svc_pid > 0) {
-        kill(g_media_svc_pid, SIGTERM);
-        int retries = 0;
-        while (waitpid(g_media_svc_pid, NULL, WNOHANG) == 0 && retries < 10) {
-            usleep(100000);
-            retries++;
-        }
-        if (retries >= 10) {
-            kill(g_media_svc_pid, SIGKILL);
-            waitpid(g_media_svc_pid, NULL, 0);
-        }
-        printf("[custom_media] media_service stopped pid=%d\n", g_media_svc_pid);
-        g_media_svc_pid = 0;
-        ipc_media_deinit();
-    }
 
     LOGD("custom_media_cleanup_screen: 完成\n");
 }
@@ -213,6 +191,12 @@ void custom_media_cleanup_screen(void) {
  * @brief 反初始化媒体播放核心模块（仅 app 退出时调用）
  */
 void custom_media_deinit(void) {
+    if (g_deinitialized) {
+        LOGD("custom_media_deinit: already deinitialized, skip\n");
+        return;
+    }
+    g_deinitialized = true;
+
     MediaContext *ctx = custom_media_get_context();
     LOGD("custom_media_deinit: 开始反初始化\n");
 
@@ -245,7 +229,7 @@ void custom_media_deinit(void) {
     ctx->ui = NULL;
     usleep(20000);
 
-    ipc_media_stop();
+    ipc_media_stop_music();
 
     for (int i = 0; i < ctx->lyrics_count; i++) {
         free(ctx->lyrics[i]);
@@ -266,16 +250,7 @@ void custom_media_deinit(void) {
     LOGD("custom_media_deinit: done\n");
 
     ipc_media_deinit();
-
-    if (g_media_svc_pid > 0) {
-        kill(g_media_svc_pid, SIGKILL);
-        int retries = 0;
-        while (waitpid(g_media_svc_pid, NULL, WNOHANG) == 0 && retries < 10) {
-            usleep(100000);
-            retries++;
-        }
-        g_media_svc_pid = 0;
-    }
+    svc_stop("media");
 }
 
 void custom_media_format_duration(int64_t duration_ms, char *buf, size_t buf_size) {
@@ -289,7 +264,7 @@ int custom_media_play_video(const char *file, int width, int height) {
 void custom_media_pause(void) {
     int play_mode = custom_media_get_play_mode();
     LOGD("custom_media_pause: 播放模式=%d\n", play_mode);
-    ipc_media_pause();
+    ipc_media_pause_music();
 }
 
 void custom_media_resume(void) {
@@ -302,7 +277,7 @@ void custom_media_resume(void) {
         return;
     }
 
-    ipc_media_resume();
+    ipc_media_resume_music();
 }
 
 void custom_media_set_play_mode(int mode) {
@@ -323,7 +298,7 @@ void custom_media_stop(void) {
         ctx->video_frame_timer = NULL;
     }
 
-    ipc_media_stop();
+    ipc_media_stop_music();
 }
 
 void custom_media_seek(double sec) {
@@ -331,15 +306,21 @@ void custom_media_seek(double sec) {
 }
 
 double custom_media_get_position(void) {
-    return ipc_media_get_position();
+    double pos = 0.0;
+    ipc_media_get_position(&pos);
+    return pos;
 }
 
 double custom_media_get_duration(void) {
-    return ipc_media_get_duration();
+    double dur = 0.0;
+    ipc_media_get_duration(&dur);
+    return dur;
 }
 
 int custom_media_get_state(void) {
-    return ipc_media_get_state();
+    int state = 0;
+    ipc_media_get_state(&state);
+    return state;
 }
 
 void custom_media_set_volume(float volume) {

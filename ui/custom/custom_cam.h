@@ -15,18 +15,19 @@ typedef enum {
 
 // 摄像头UI管理器
 typedef struct {
-    lv_obj_t *display_img;
+    lv_obj_t *display_canvas;
     lv_timer_t *update_timer;
     
     uint8_t *display_buffer;
     int buffer_size;
-    
+    int width;
+    int height;
     camera_ui_state_t state;
     
 } camera_ui_t;
 
 // 初始化摄像头UI
-camera_ui_t* camera_ui_init(lv_obj_t *display_img, const char *device, int width, int height, int fps);
+camera_ui_t* camera_ui_init(lv_obj_t *display_canvas, const char *device, int width, int height, int fps);
 
 // 反初始化摄像头UI
 // 参数camera_ui: 摄像头UI实例，如果为NULL则使用全局实例

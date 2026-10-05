@@ -17,7 +17,9 @@
 
 
 
-
+int screen_home_digital_clock_status_min_value = 25;
+int screen_home_digital_clock_status_hour_value = 11;
+int screen_home_digital_clock_status_sec_value = 50;
 void setup_scr_screen_home(lv_ui *ui)
 {
     //Write codes screen_home
@@ -206,7 +208,7 @@ void setup_scr_screen_home(lv_ui *ui)
     lv_obj_set_style_border_width(ui->screen_home_cont_home, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_radius(ui->screen_home_cont_home, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(ui->screen_home_cont_home, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(ui->screen_home_cont_home, lv_color_hex(0x070707), LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(ui->screen_home_cont_home, lv_color_hex(0xffffff), LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_bg_grad_dir(ui->screen_home_cont_home, LV_GRAD_DIR_NONE, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_pad_top(ui->screen_home_cont_home, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_pad_bottom(ui->screen_home_cont_home, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
@@ -217,7 +219,7 @@ void setup_scr_screen_home(lv_ui *ui)
     //Write codes screen_home_img_background
     ui->screen_home_img_background = lv_img_create(ui->screen_home_cont_home);
     lv_obj_add_flag(ui->screen_home_img_background, LV_OBJ_FLAG_CLICKABLE);
-    lv_img_set_src(ui->screen_home_img_background, &_1694234191268_alpha_800x480);
+    lv_img_set_src(ui->screen_home_img_background, &_homeBack_alpha_800x480);
     lv_img_set_pivot(ui->screen_home_img_background, 50,50);
     lv_img_set_angle(ui->screen_home_img_background, 0);
     lv_obj_set_pos(ui->screen_home_img_background, 0, 0);
@@ -442,6 +444,30 @@ void setup_scr_screen_home(lv_ui *ui)
     lv_obj_set_style_text_opa(ui->screen_home_btn_clock, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_text_align(ui->screen_home_btn_clock, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN|LV_STATE_DEFAULT);
 
+    //Write codes screen_home_btn_cam
+    ui->screen_home_btn_cam = lv_btn_create(ui->screen_home_tileview_app_tile1);
+    ui->screen_home_btn_cam_label = lv_label_create(ui->screen_home_btn_cam);
+    lv_label_set_text(ui->screen_home_btn_cam_label, "");
+    lv_label_set_long_mode(ui->screen_home_btn_cam_label, LV_LABEL_LONG_WRAP);
+    lv_obj_align(ui->screen_home_btn_cam_label, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_pad_all(ui->screen_home_btn_cam, 0, LV_STATE_DEFAULT);
+    lv_obj_set_width(ui->screen_home_btn_cam_label, LV_PCT(100));
+    lv_obj_set_pos(ui->screen_home_btn_cam, 500, 205);
+    lv_obj_set_size(ui->screen_home_btn_cam, 100, 100);
+
+    //Write style for screen_home_btn_cam, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_bg_opa(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_shadow_width(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_img_src(ui->screen_home_btn_cam, &_camera_100x100, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_img_opa(ui->screen_home_btn_cam, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_img_recolor_opa(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(ui->screen_home_btn_cam, lv_color_hex(0xffffff), LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui->screen_home_btn_cam, &lv_font_SourceHanSerifSC_Regular_16, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_opa(ui->screen_home_btn_cam, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_align(ui->screen_home_btn_cam, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN|LV_STATE_DEFAULT);
+
 
 
     //Write codes screen_home_btn_notes
@@ -538,29 +564,29 @@ void setup_scr_screen_home(lv_ui *ui)
     lv_obj_set_style_pad_right(ui->screen_home_cont_docker, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
     lv_obj_set_style_shadow_width(ui->screen_home_cont_docker, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
 
-    //Write codes screen_home_btn_cam
-    ui->screen_home_btn_cam = lv_btn_create(ui->screen_home_cont_docker);
-    ui->screen_home_btn_cam_label = lv_label_create(ui->screen_home_btn_cam);
-    lv_label_set_text(ui->screen_home_btn_cam_label, "");
-    lv_label_set_long_mode(ui->screen_home_btn_cam_label, LV_LABEL_LONG_WRAP);
-    lv_obj_align(ui->screen_home_btn_cam_label, LV_ALIGN_CENTER, 0, 0);
-    lv_obj_set_style_pad_all(ui->screen_home_btn_cam, 0, LV_STATE_DEFAULT);
-    lv_obj_set_width(ui->screen_home_btn_cam_label, LV_PCT(100));
-    lv_obj_set_pos(ui->screen_home_btn_cam, 5, 1);
-    lv_obj_set_size(ui->screen_home_btn_cam, 100, 100);
+    //Write codes screen_home_btn_carTrain
+    ui->screen_home_btn_carTrain = lv_btn_create(ui->screen_home_cont_docker);
+    ui->screen_home_btn_carTrain_label = lv_label_create(ui->screen_home_btn_carTrain);
+    lv_label_set_text(ui->screen_home_btn_carTrain_label, "");
+    lv_label_set_long_mode(ui->screen_home_btn_carTrain_label, LV_LABEL_LONG_WRAP);
+    lv_obj_align(ui->screen_home_btn_carTrain_label, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_pad_all(ui->screen_home_btn_carTrain, 0, LV_STATE_DEFAULT);
+    lv_obj_set_width(ui->screen_home_btn_carTrain_label, LV_PCT(100));
+    lv_obj_set_pos(ui->screen_home_btn_carTrain, 8, 2);
+    lv_obj_set_size(ui->screen_home_btn_carTrain, 100, 100);
 
-    //Write style for screen_home_btn_cam, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
-    lv_obj_set_style_bg_opa(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_radius(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_shadow_width(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_img_src(ui->screen_home_btn_cam, &_camera_100x100, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_img_opa(ui->screen_home_btn_cam, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_img_recolor_opa(ui->screen_home_btn_cam, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(ui->screen_home_btn_cam, lv_color_hex(0xffffff), LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(ui->screen_home_btn_cam, &lv_font_SourceHanSerifSC_Regular_16, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_text_opa(ui->screen_home_btn_cam, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
-    lv_obj_set_style_text_align(ui->screen_home_btn_cam, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN|LV_STATE_DEFAULT);
+    //Write style for screen_home_btn_carTrain, Part: LV_PART_MAIN, State: LV_STATE_DEFAULT.
+    lv_obj_set_style_bg_opa(ui->screen_home_btn_carTrain, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(ui->screen_home_btn_carTrain, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(ui->screen_home_btn_carTrain, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_shadow_width(ui->screen_home_btn_carTrain, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_img_src(ui->screen_home_btn_carTrain, &_carTrain_100x100, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_img_opa(ui->screen_home_btn_carTrain, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_img_recolor_opa(ui->screen_home_btn_carTrain, 0, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(ui->screen_home_btn_carTrain, lv_color_hex(0xffffff), LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(ui->screen_home_btn_carTrain, &lv_font_SourceHanSerifSC_Regular_16, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_opa(ui->screen_home_btn_carTrain, 255, LV_PART_MAIN|LV_STATE_DEFAULT);
+    lv_obj_set_style_text_align(ui->screen_home_btn_carTrain, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN|LV_STATE_DEFAULT);
 
     //Write codes screen_home_cont_status_bar
     ui->screen_home_cont_status_bar = lv_obj_create(ui->screen_home);
@@ -660,7 +686,7 @@ void setup_scr_screen_home(lv_ui *ui)
                 timeinfo->tm_hour, 
                 timeinfo->tm_min, 
                 timeinfo->tm_sec);
-    // 使用当前时间作为初始值
+        // 使用当前时间作为初始值
     ui->screen_home_digital_clock_status = lv_dclock_create(ui->screen_home_cont_status_bar, time_str);
     // 获取当前系统时间
     if (!screen_home_digital_clock_status_timer_enabled) {
@@ -694,6 +720,10 @@ void setup_scr_screen_home(lv_ui *ui)
     lv_obj_set_user_data(ui->screen_home_slider_volume, ui->screen_home_label_volume);
 
     custom_top_init(ui);
+
+
+
+
 
     //Update current screen layout.
     lv_obj_update_layout(ui->screen_home);

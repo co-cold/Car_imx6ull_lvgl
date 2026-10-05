@@ -19,6 +19,8 @@ static ipc_obd2_data_cb_t g_user_cb = NULL;
 static void              *g_user_data = NULL;
 static int                g_service_connected = 0;
 
+static void ipc_obd2_dispatch(int timeout_ms);
+
 /* 解析 D-Bus 消息中广播的 Obd2_Data_t 字段 */
 static void parse_obd2_msg(DBusMessage *msg)
 {
@@ -131,6 +133,7 @@ int ipc_obd2_init(const char *bus_address,
     g_user_data = user_data;
 
     printf("[ipc_obd2] initialized, connected to %s\n", bus_address);
+    ipc_base_register_dispatch(ipc_obd2_dispatch);
     return 0;
 }
 
@@ -156,6 +159,7 @@ void ipc_obd2_dispatch(int timeout_ms)
 
 void ipc_obd2_deinit(void)
 {
+    ipc_base_unregister_dispatch(ipc_obd2_dispatch);
     ipc_base_disconnect(&g_conn, filter_cb);
     pthread_mutex_destroy(&g_data_mutex);
     printf("[ipc_obd2] deinitialized\n");
