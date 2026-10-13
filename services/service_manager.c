@@ -87,6 +87,37 @@ int svc_start(const char *name)
     }
 }
 
+int svc_start_args(const char *name, const char *arg1, const char *arg2)
+{
+    svc_entry_t *e = find_entry(name);
+    if (!e) {
+        fprintf(stderr, "[svc_mgr] unknown service: %s\n", name);
+        return -1;
+    }
+
+    /* 已经在运行 → 先停掉再重启（分辨率等参数可能变了） */
+    if (e->pid > 0) {
+        printf("[svc_mgr] %s restarting with new args\n", name);
+        svc_stop(name);
+    }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        execl(e->exec_path, e->exec_path, arg1, arg2, NULL);
+        perror("[svc_mgr] execl");
+        _exit(1);
+    } else if (pid > 0) {
+        e->pid = pid;
+        e->ref_count = 1;
+        printf("[svc_mgr] %s started (pid=%d) args: %s %s\n",
+               name, pid, arg1 ? arg1 : "(none)", arg2 ? arg2 : "(none)");
+        return 0;
+    } else {
+        perror("[svc_mgr] fork");
+        return -1;
+    }
+}
+
 void svc_stop(const char *name)
 {
     svc_entry_t *e = find_entry(name);

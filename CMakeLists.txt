@@ -126,10 +126,11 @@ file(GLOB_RECURSE KEYBOARD_SOURCES "${PROJECT_SOURCE_DIR}/ui/Ekeyboard/*.c")
 # 设备（camera）
 set(DEV_SOURCES "${PROJECT_SOURCE_DIR}/dev/camera_hardware.c")
 
-# 传感器融合 + 倒车训练（运行在 lvgl_demo 主进程）
+# 传感器融合 + 倒车训练 + 评分引擎（运行在 lvgl_demo 主进程）
 set(FUSION_SOURCES
     "${PROJECT_SOURCE_DIR}/dev/sensor_fusion.c"
     "${PROJECT_SOURCE_DIR}/dev/reverse_training.c"
+    "${PROJECT_SOURCE_DIR}/dev/scoring_engine.c"
 )
 
 # 音频混音器（独立模块）

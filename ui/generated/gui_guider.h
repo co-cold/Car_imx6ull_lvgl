@@ -236,39 +236,188 @@ typedef struct
 	lv_obj_t *screen_map_imgbtn_map_label;
 	lv_obj_t *screen_ai;
 	bool screen_ai_del;
-	lv_obj_t *screen_carTrain;
-	bool screen_carTrain_del;
-	lv_obj_t *screen_carTrain_cont_main;
-	lv_obj_t *screen_carTrain_cont_login;
-	lv_obj_t *screen_carTrain_label_stdPwd;
-	lv_obj_t *screen_carTrain_label_stdNum;
-	lv_obj_t *screen_carTrain_ta_stdPwd;
-	lv_obj_t *screen_carTrain_ta_stdNum;
-	lv_obj_t *screen_carTrain_btn_login;
-	lv_obj_t *screen_carTrain_btn_login_label;
-	lv_obj_t *screen_carTrain_btn_switch;
-	lv_obj_t *screen_carTrain_btn_switch_label;
-	lv_obj_t *screen_carTrain_label_title;
-	lv_obj_t *screen_carTrain_tileview_project;
-	lv_obj_t *screen_carTrain_tileview_project_tile_01;
-	lv_obj_t *screen_carTrain_tileview_project_tile_02;
-	lv_obj_t *screen_carTrain_tileview_project_tile_03;
-	lv_obj_t *screen_carTrain_tileview_project_tile_04;
-	lv_obj_t *screen_carTrain_tileview_project_tile_05;
-	lv_obj_t *screen_carTrain_label_proTitle01;
-	lv_obj_t *screen_carTrain_cont_proMain01;
-	lv_obj_t *screen_carTrain_label_proTile02;
-	lv_obj_t *screen_carTrain_cont_proMain02;
-	lv_obj_t *screen_carTrain_label_proTile03;
-	lv_obj_t *screen_carTrain_cont_proMain03;
-	lv_obj_t *screen_carTrain_label_proTile04;
-	lv_obj_t *screen_carTrain_cont_proMain04;
-	lv_obj_t *screen_carTrain_label_proTile05;
-	lv_obj_t *screen_carTrain_cont_proTile05;
-	lv_obj_t *screen_carTrain_label_projectNum2;
-	lv_obj_t *screen_carTrain_label_projectNum1;
-	lv_obj_t *screen_carTrain_btn_carTrainBK;
-	lv_obj_t *screen_carTrain_btn_carTrainBK_label;
+	lv_obj_t *screen_carTrain_Text;
+	bool screen_carTrain_Text_del;
+	lv_obj_t *screen_carTrain_Text_cont_main;
+	lv_obj_t *screen_carTrain_Text_cont_login;
+	lv_obj_t *screen_carTrain_Text_label_stdPwd;
+	lv_obj_t *screen_carTrain_Text_label_stdNum;
+	lv_obj_t *screen_carTrain_Text_ta_stdPwd;
+	lv_obj_t *screen_carTrain_Text_ta_stdNum;
+	lv_obj_t *screen_carTrain_Text_btn_login;
+	lv_obj_t *screen_carTrain_Text_btn_login_label;
+	lv_obj_t *screen_carTrain_Text_btn_switch;
+	lv_obj_t *screen_carTrain_Text_btn_switch_label;
+	lv_obj_t *screen_carTrain_Text_label_title;
+	lv_obj_t *screen_carTrain_Text_tileview_project;
+	lv_obj_t *screen_carTrain_Text_tileview_project_tile_01;
+	lv_obj_t *screen_carTrain_Text_tileview_project_tile_02;
+	lv_obj_t *screen_carTrain_Text_tileview_project_tile_03;
+	lv_obj_t *screen_carTrain_Text_tileview_project_tile_04;
+	lv_obj_t *screen_carTrain_Text_tileview_project_tile_05;
+	lv_obj_t *screen_carTrain_Text_label_proTitle01;
+	lv_obj_t *screen_carTrain_Text_cont_proMain01;
+	lv_obj_t *screen_carTrain_Text_label_proTile02;
+	lv_obj_t *screen_carTrain_Text_cont_proMain02;
+	lv_obj_t *screen_carTrain_Text_label_proTile03;
+	lv_obj_t *screen_carTrain_Text_cont_proMain03;
+	lv_obj_t *screen_carTrain_Text_label_proTile04;
+	lv_obj_t *screen_carTrain_Text_cont_proMain04;
+	lv_obj_t *screen_carTrain_Text_label_proTile05;
+	lv_obj_t *screen_carTrain_Text_cont_proTile05;
+	lv_obj_t *screen_carTrain_Text_label_projectNum2;
+	lv_obj_t *screen_carTrain_Text_label_projectNum1;
+	lv_obj_t *screen_carTrain_Text_btn_carTrainBK;
+	lv_obj_t *screen_carTrain_Text_btn_carTrainBK_label;
+	lv_obj_t *screen_carTrain_login;
+	bool screen_carTrain_login_del;
+	lv_obj_t *screen_carTrain_login_cont_bk_login;
+	lv_obj_t *screen_carTrain_login_cont_left;
+	lv_obj_t *screen_carTrain_login_img_loginIMG;
+	lv_obj_t *screen_carTrain_login_btn_login02;
+	lv_obj_t *screen_carTrain_login_btn_login02_label;
+	lv_obj_t *screen_carTrain_login_btn_login01;
+	lv_obj_t *screen_carTrain_login_btn_login01_label;
+	lv_obj_t *screen_carTrain_login_label_taNum;
+	lv_obj_t *screen_carTrain_login_label_num;
+	lv_obj_t *screen_carTrain_login_cont_right;
+	lv_obj_t *screen_carTrain_login_label_numName;
+	lv_obj_t *screen_carTrain_login_btn_1;
+	lv_obj_t *screen_carTrain_login_btn_1_label;
+	lv_obj_t *screen_carTrain_login_btn_2;
+	lv_obj_t *screen_carTrain_login_btn_2_label;
+	lv_obj_t *screen_carTrain_login_btn_3;
+	lv_obj_t *screen_carTrain_login_btn_3_label;
+	lv_obj_t *screen_carTrain_login_btn_4;
+	lv_obj_t *screen_carTrain_login_btn_4_label;
+	lv_obj_t *screen_carTrain_login_btn_5;
+	lv_obj_t *screen_carTrain_login_btn_5_label;
+	lv_obj_t *screen_carTrain_login_btn_6;
+	lv_obj_t *screen_carTrain_login_btn_6_label;
+	lv_obj_t *screen_carTrain_login_btn_7;
+	lv_obj_t *screen_carTrain_login_btn_7_label;
+	lv_obj_t *screen_carTrain_login_btn_8;
+	lv_obj_t *screen_carTrain_login_btn_8_label;
+	lv_obj_t *screen_carTrain_login_btn_9;
+	lv_obj_t *screen_carTrain_login_btn_9_label;
+	lv_obj_t *screen_carTrain_login_btn_empty;
+	lv_obj_t *screen_carTrain_login_btn_empty_label;
+	lv_obj_t *screen_carTrain_login_btn_0;
+	lv_obj_t *screen_carTrain_login_btn_0_label;
+	lv_obj_t *screen_carTrain_login_btn_delete;
+	lv_obj_t *screen_carTrain_login_btn_delete_label;
+	lv_obj_t *screen_carTrain_login_img_line;
+	lv_obj_t *screen_carTrain_login_img_title02BGD;
+	lv_obj_t *screen_carTrain_login_label_title02;
+	lv_obj_t *screen_carTrain_login_label_title01;
+	lv_obj_t *screen_carTrain_login_label_comment;
+	lv_obj_t *screen_carTrain_login_label_version;
+	lv_obj_t *screen_carTrain_subject;
+	bool screen_carTrain_subject_del;
+	lv_obj_t *screen_carTrain_subject_cont_bk;
+	lv_obj_t *screen_carTrain_subject_img_line;
+	lv_obj_t *screen_carTrain_subject_img_title02BGD;
+	lv_obj_t *screen_carTrain_subject_label_title02;
+	lv_obj_t *screen_carTrain_subject_label_title01;
+	lv_obj_t *screen_carTrain_subject_label_num;
+	lv_obj_t *screen_carTrain_subject_btn_start;
+	lv_obj_t *screen_carTrain_subject_btn_start_label;
+	lv_obj_t *screen_carTrain_subject_cont_1;
+	lv_obj_t *screen_carTrain_subject_img_1;
+	lv_obj_t *screen_carTrain_subject_label_1;
+	lv_obj_t *screen_carTrain_subject_cont_2;
+	lv_obj_t *screen_carTrain_subject_img_2;
+	lv_obj_t *screen_carTrain_subject_label_2;
+	lv_obj_t *screen_carTrain_subject_cont_3;
+	lv_obj_t *screen_carTrain_subject_img_3;
+	lv_obj_t *screen_carTrain_subject_label_3;
+	lv_obj_t *screen_carTrain_subject_cont_4;
+	lv_obj_t *screen_carTrain_subject_img_4;
+	lv_obj_t *screen_carTrain_subject_label_4;
+	lv_obj_t *screen_carTrain_subject_cont_5;
+	lv_obj_t *screen_carTrain_subject_img_5;
+	lv_obj_t *screen_carTrain_subject_label_5;
+	lv_obj_t *screen_carTrain_subject_btn_back;
+	lv_obj_t *screen_carTrain_subject_btn_back_label;
+	lv_obj_t *screen_carTrain_subject_label_version;
+	lv_obj_t *screen_carTrain_slope;
+	bool screen_carTrain_slope_del;
+	lv_obj_t *screen_carTrain_slope_cont_1;
+	lv_obj_t *screen_carTrain_slope_img_line;
+	lv_obj_t *screen_carTrain_slope_img_title02BGD;
+	lv_obj_t *screen_carTrain_slope_label_title02;
+	lv_obj_t *screen_carTrain_slope_label_title01;
+	lv_obj_t *screen_carTrain_slope_label_num;
+	lv_obj_t *screen_carTrain_slope_label_version;
+	lv_obj_t *screen_carTrain_slope_cont_2;
+	lv_obj_t *screen_carTrain_slope_label_1;
+	lv_obj_t *screen_carTrain_slope_label_countDown;
+	lv_obj_t *screen_carTrain_slope_bar_countDown;
+	lv_obj_t *screen_carTrain_slope_cont_3;
+	lv_obj_t *screen_carTrain_slope_label_2;
+	lv_obj_t *screen_carTrain_slope_label_slop;
+	lv_obj_t *screen_carTrain_slope_canvas_cam;
+	lv_obj_t *screen_carTrain_slope_cont_4;
+	lv_obj_t *screen_carTrain_slope_label_5;
+	lv_obj_t *screen_carTrain_slope_label_countScore;
+	lv_obj_t *screen_carTrain_slope_btn_start;
+	lv_obj_t *screen_carTrain_slope_btn_start_label;
+	lv_obj_t *screen_carTrain_slope_btn_stop;
+	lv_obj_t *screen_carTrain_slope_btn_stop_label;
+	lv_obj_t *screen_carTrain_slope_btn_end;
+	lv_obj_t *screen_carTrain_slope_btn_end_label;
+	lv_obj_t *screen_carTrain_slope_btn_restart;
+	lv_obj_t *screen_carTrain_slope_btn_restart_label;
+	lv_obj_t *screen_carTrain_slope_btn_back;
+	lv_obj_t *screen_carTrain_slope_btn_back_label;
+	lv_obj_t *screen_carTrain_slope_img_road;
+	lv_obj_t *screen_carTrain_slope_img_car;
+	lv_obj_t *screen_carTrain_slope_cont_5;
+	lv_obj_t *screen_carTrain_slope_label_7;
+	lv_obj_t *screen_carTrain_slope_label_speedNum;
+	lv_obj_t *screen_carTrain_slope_cont_6;
+	lv_obj_t *screen_carTrain_slope_label_9;
+	lv_obj_t *screen_carTrain_slope_label_rotateNum;
+	lv_obj_t *screen_carTrain_slope_img_1;
+	lv_obj_t *screen_carTrain_slope_img_2;
+	lv_obj_t *screen_carTrain_slope_cont_7;
+	lv_obj_t *screen_carTrain_slope_label_11;
+	lv_obj_t *screen_carTrain_slope_label_frontNum;
+	lv_obj_t *screen_carTrain_slope_cont_8;
+	lv_obj_t *screen_carTrain_slope_label_13;
+	lv_obj_t *screen_carTrain_slope_label_rightNum;
+	lv_obj_t *screen_carTrain_slope_cont_9;
+	lv_obj_t *screen_carTrain_slope_img_carDoor;
+	lv_obj_t *screen_carTrain_slope_img_parkingBrake;
+	lv_obj_t *screen_carTrain_slope_img_safetyBelt;
+	lv_obj_t *screen_carTrain_slope_label_state;
+	lv_obj_t *screen_carTrain_score;
+	bool screen_carTrain_score_del;
+	lv_obj_t *screen_carTrain_score_cont_1;
+	lv_obj_t *screen_carTrain_score_img_line;
+	lv_obj_t *screen_carTrain_score_img_title02BGD;
+	lv_obj_t *screen_carTrain_score_label_title02;
+	lv_obj_t *screen_carTrain_score_label_ttitle01;
+	lv_obj_t *screen_carTrain_score_label_num;
+	lv_obj_t *screen_carTrain_score_cont_2;
+	lv_obj_t *screen_carTrain_score_label_1;
+	lv_obj_t *screen_carTrain_score_label_8;
+	lv_obj_t *screen_carTrain_score_cont_3;
+	lv_obj_t *screen_carTrain_score_label_2;
+	lv_obj_t *screen_carTrain_score_label_7;
+	lv_obj_t *screen_carTrain_score_cont_4;
+	lv_obj_t *screen_carTrain_score_label_score;
+	lv_obj_t *screen_carTrain_score_img_line1;
+	lv_obj_t *screen_carTrain_score_label_5;
+	lv_obj_t *screen_carTrain_score_label_4;
+	lv_obj_t *screen_carTrain_score_label_title03;
+	lv_obj_t *screen_carTrain_score_btn_restart;
+	lv_obj_t *screen_carTrain_score_btn_restart_label;
+	lv_obj_t *screen_carTrain_score_btn_back;
+	lv_obj_t *screen_carTrain_score_btn_back_label;
+	lv_obj_t *screen_carTrain_score_btn_save;
+	lv_obj_t *screen_carTrain_score_btn_save_label;
+	lv_obj_t *screen_carTrain_score_label_version;
 	lv_obj_t *g_kb_top_layer;
 }lv_ui;
 
@@ -302,7 +451,11 @@ void setup_scr_screen_video(lv_ui *ui);
 void setup_scr_screen_carDashboard(lv_ui *ui);
 void setup_scr_screen_map(lv_ui *ui);
 void setup_scr_screen_ai(lv_ui *ui);
-void setup_scr_screen_carTrain(lv_ui *ui);
+void setup_scr_screen_carTrain_Text(lv_ui *ui);
+void setup_scr_screen_carTrain_login(lv_ui *ui);
+void setup_scr_screen_carTrain_subject(lv_ui *ui);
+void setup_scr_screen_carTrain_slope(lv_ui *ui);
+void setup_scr_screen_carTrain_score(lv_ui *ui);
 LV_IMG_DECLARE(_homeBack_alpha_800x480);
 
 LV_IMG_DECLARE(_videoplayer_100x100);
@@ -394,6 +547,64 @@ LV_IMG_DECLARE(_weatherBK_alpha_800x480);
 
 LV_IMG_DECLARE(_btn_20x20);
 
+LV_IMG_DECLARE(_carTrain_bg_330x330);
+LV_IMG_DECLARE(_login_alpha_100x100);
+
+LV_IMG_DECLARE(_carTrain_bg_330x330);
+LV_IMG_DECLARE(_title_alpha_790x5);
+LV_IMG_DECLARE(_title_alpha_240x35);
+LV_IMG_DECLARE(_title_alpha_790x5);
+LV_IMG_DECLARE(_title_alpha_240x35);
+
+LV_IMG_DECLARE(_carTrain_bg_200x140);
+LV_IMG_DECLARE(_p001_alpha_110x74);
+
+LV_IMG_DECLARE(_carTrain_bg_200x140);
+LV_IMG_DECLARE(_p002_alpha_110x75);
+
+LV_IMG_DECLARE(_carTrain_bg_200x140);
+LV_IMG_DECLARE(_p003_alpha_110x70);
+
+LV_IMG_DECLARE(_carTrain_bg_200x140);
+LV_IMG_DECLARE(_p004_alpha_110x70);
+
+LV_IMG_DECLARE(_on_200x140);
+LV_IMG_DECLARE(_p005_alpha_110x70);
+LV_IMG_DECLARE(_title_alpha_790x5);
+LV_IMG_DECLARE(_title_alpha_240x35);
+
+LV_IMG_DECLARE(_carTrain_bg_176x65);
+
+LV_IMG_DECLARE(_carTrain_bg_176x38);
+
+LV_IMG_DECLARE(_carTrain_bg_176x100);
+LV_IMG_DECLARE(_road_alpha_405x140);
+LV_IMG_DECLARE(_car_alpha_230x90);
+
+LV_IMG_DECLARE(_carTrain_bg_150x100);
+
+LV_IMG_DECLARE(_carTrain_bg_100x35);
+LV_IMG_DECLARE(_0001_alpha_360x45);
+LV_IMG_DECLARE(_0002_alpha_360x45);
+
+LV_IMG_DECLARE(_carTrain_bg_170x45);
+
+LV_IMG_DECLARE(_carTrain_bg_170x45);
+
+LV_IMG_DECLARE(_carTrain_bg_150x100);
+LV_IMG_DECLARE(_Door_alpha_45x45);
+LV_IMG_DECLARE(_handbrake_alpha_45x42);
+LV_IMG_DECLARE(_Seatbelt_alpha_45x45);
+LV_IMG_DECLARE(_title_alpha_790x5);
+LV_IMG_DECLARE(_title_alpha_240x35);
+
+LV_IMG_DECLARE(_carTrain_bg_240x240);
+
+LV_IMG_DECLARE(_carTrain_bg_240x240);
+
+LV_IMG_DECLARE(_carTrain_bg_220x240);
+LV_IMG_DECLARE(_title_alpha_200x5);
+
 LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_18)
 LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_40)
 LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_16)
@@ -413,6 +624,9 @@ LV_FONT_DECLARE(lv_font_Acme_Regular_35)
 LV_FONT_DECLARE(lv_font_Acme_Regular_50)
 LV_FONT_DECLARE(lv_font_montserratMedium_58)
 LV_FONT_DECLARE(lv_font_montserratMedium_12)
+LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_15)
+LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_50)
+LV_FONT_DECLARE(lv_font_SourceHanSerifSC_Regular_75)
 
 
 #ifdef __cplusplus

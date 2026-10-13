@@ -22,12 +22,14 @@
 #include "ipc/lvgl_dbus_protocol.h"
 #define SHM_NAME       CAMERA_SHM_NAME
 
-#define CAM_WIDTH   640
-#define CAM_HEIGHT  480
+#define CAM_WIDTH_DEFAULT   640
+#define CAM_HEIGHT_DEFAULT  480
 #define CAM_FPS     30
 #define CAM_DEVICE  "/dev/video1"
 
 static volatile int g_running = 1;
+static int g_width  = CAM_WIDTH_DEFAULT;
+static int g_height = CAM_HEIGHT_DEFAULT;
 static DBusConnection  *g_conn = NULL;
 static camera_hardware_t *g_camera = NULL;
 static int   g_shm_fd = -1;
@@ -53,8 +55,8 @@ static void emit_frame_ready(void)
 
     dbus_uint32_t seq   = ++g_frame_seq;
     dbus_uint32_t size  = (dbus_uint32_t)g_frame_size;
-    dbus_uint32_t width = CAM_WIDTH;
-    dbus_uint32_t height = CAM_HEIGHT;
+    dbus_uint32_t width = (dbus_uint32_t)g_width;
+    dbus_uint32_t height = (dbus_uint32_t)g_height;
 
     dbus_message_append_args(msg,
         DBUS_TYPE_UINT32, &seq,
@@ -71,7 +73,7 @@ static void emit_frame_ready(void)
 
 static int init_shared_memory(void)
 {
-    g_frame_size = CAM_WIDTH * CAM_HEIGHT * 2;
+    g_frame_size = g_width * g_height * 2;
 
     shm_unlink(SHM_NAME);
 
@@ -152,16 +154,20 @@ static DBusObjectPathVTable g_vtable = {
 
 int main(int argc, char *argv[])
 {
-    (void)argc;
-    (void)argv;
-
     signal(SIGINT,  sig_handler);
     signal(SIGTERM, sig_handler);
+
+    /* 命令行参数: camera_service [width] [height] */
+    if (argc >= 3) {
+        g_width  = atoi(argv[1]);
+        g_height = atoi(argv[2]);
+    }
+    printf("[camera_service] resolution: %dx%d\n", g_width, g_height);
 
     if (init_shared_memory() != 0)
         return 1;
 
-    g_camera = camera_hw_create(CAM_DEVICE, CAM_WIDTH, CAM_HEIGHT,
+    g_camera = camera_hw_create(CAM_DEVICE, g_width, g_height,
                                 CAM_FPS, CAMERA_FORMAT_RGB565);
     if (!g_camera) {
         fprintf(stderr, "[camera_service] camera_hw_create failed\n");

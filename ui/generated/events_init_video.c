@@ -1,4 +1,5 @@
 #include "events_init_common.h"
+#include <unistd.h>
 
 static void screen_video_event_handler (lv_event_t *e)
 {

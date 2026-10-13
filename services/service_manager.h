@@ -25,6 +25,9 @@ void svc_register(const char *name, const char *exec_path);
 // 返回 0 成功，-1 失败
 int svc_start(const char *name);
 
+// 带命令行参数启动（arg1/arg2 可传 NULL）
+int svc_start_args(const char *name, const char *arg1, const char *arg2);
+
 // 关闭服务（引用计数减 1，归零时才 kill 进程）
 void svc_stop(const char *name);
 

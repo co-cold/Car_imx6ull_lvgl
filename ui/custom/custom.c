@@ -47,9 +47,7 @@ static void mem_leak_check_timer_cb(lv_timer_t *timer)
 
 void custom_init(lv_ui *ui)
 {
-    /* Add your codes here */
     custom_font_init("/home/debian/font/SourceHanSerifSC-Regular.otf", 16);
-
     lv_timer_create(mem_leak_check_timer_cb, 30000, NULL);
 }
 

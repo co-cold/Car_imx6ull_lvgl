@@ -14,6 +14,14 @@ DBusConnection *ipc_base_connect(const char *bus_address)
     DBusError err;
     dbus_error_init(&err);
 
+    fprintf(stderr, "[ipc_base] connecting to: %s\n",
+            bus_address ? bus_address : "(null)");
+
+    if (!bus_address) {
+        fprintf(stderr, "[ipc_base] ERROR: bus_address is NULL, aborting connection\n");
+        return NULL;
+    }
+
     DBusConnection *conn = dbus_connection_open(bus_address, &err);
     if (!conn || dbus_error_is_set(&err)) {
         fprintf(stderr, "[ipc_base] connection failed: %s\n", err.message);

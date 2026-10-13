@@ -84,7 +84,11 @@ void init_scr_del_flag(lv_ui *ui)
     ui->screen_carDashboard_del = true;
     ui->screen_map_del = true;
     ui->screen_ai_del = true;
-    ui->screen_carTrain_del = true;
+    ui->screen_carTrain_Text_del = true;
+    ui->screen_carTrain_login_del = true;
+    ui->screen_carTrain_subject_del = true;
+    ui->screen_carTrain_slope_del = true;
+    ui->screen_carTrain_score_del = true;
 }
 
 void setup_ui(lv_ui *ui)

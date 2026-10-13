@@ -54,8 +54,11 @@ camera_ui_t* camera_ui_init(lv_obj_t *display_canvas, const char *device, int wi
         camera_ui_deinit(cam_ui);
     }
 
-    // 通过 service_manager 按需启动 camera_service
-    if (svc_start("camera") != 0) {
+    // 通过 service_manager 按需启动 camera_service（传分辨率）
+    char w_str[8], h_str[8];
+    snprintf(w_str, sizeof(w_str), "%d", width);
+    snprintf(h_str, sizeof(h_str), "%d", height);
+    if (svc_start_args("camera", w_str, h_str) != 0) {
         printf("错误: 无法启动 camera_service\n");
         return NULL;
     }

@@ -19,7 +19,7 @@ static void anim_cont_login_y(void *obj, int32_t v)
 
 static void login_panel_set(bool show)
 {
-    lv_obj_t *panel = guider_ui.screen_carTrain_cont_login;
+    lv_obj_t *panel = guider_ui.screen_carTrain_Text_cont_login;
     if (!panel) return;
 
     int32_t tx = show ? CONT_LOGIN_SHOW_X : CONT_LOGIN_HIDE_X;
@@ -48,8 +48,8 @@ static void screen_carTrain_event_handler (lv_event_t *e)
     case LV_EVENT_SCREEN_LOAD_START:
     {
         set_status_bar(0);
-        lv_obj_clear_flag(guider_ui.screen_carTrain_cont_login, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_pos(guider_ui.screen_carTrain_cont_login, CONT_LOGIN_SHOW_X, CONT_LOGIN_SHOW_Y);
+        lv_obj_clear_flag(guider_ui.screen_carTrain_Text_cont_login, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_pos(guider_ui.screen_carTrain_Text_cont_login, CONT_LOGIN_SHOW_X, CONT_LOGIN_SHOW_Y);
         g_login_shown = true;
         break;
     }
@@ -58,7 +58,7 @@ static void screen_carTrain_event_handler (lv_event_t *e)
     }
 }
 
-static void screen_carTrain_btn_switch_event_handler (lv_event_t *e)
+static void screen_carTrain_Text_btn_switch_event_handler (lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     switch (code) {
@@ -72,7 +72,7 @@ static void screen_carTrain_btn_switch_event_handler (lv_event_t *e)
     }
 }
 
-static void screen_carTrain_btn_login_event_handler (lv_event_t *e)
+static void screen_carTrain_Text_btn_login_event_handler (lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     switch (code) {
@@ -86,13 +86,13 @@ static void screen_carTrain_btn_login_event_handler (lv_event_t *e)
     }
 }
 
-static void screen_carTrain_btn_carTrainBK_event_handler (lv_event_t *e)
+static void screen_carTrain_Text_btn_carTrainBK_event_handler (lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     switch (code) {
     case LV_EVENT_CLICKED:
     {
-        ui_load_scr_animation(&guider_ui, &guider_ui.screen_home, guider_ui.screen_home_del, &guider_ui.screen_carTrain_del, setup_scr_screen_home, LV_SCR_LOAD_ANIM_FADE_ON, 200, 200, false, true);
+        ui_load_scr_animation(&guider_ui, &guider_ui.screen_home, guider_ui.screen_home_del, &guider_ui.screen_carTrain_Text_del, setup_scr_screen_home, LV_SCR_LOAD_ANIM_FADE_ON, 200, 200, false, true);
         break;
     }
     default:
@@ -102,8 +102,8 @@ static void screen_carTrain_btn_carTrainBK_event_handler (lv_event_t *e)
 
 void events_init_screen_carTrain (lv_ui *ui)
 {
-    lv_obj_add_event_cb(ui->screen_carTrain, screen_carTrain_event_handler, LV_EVENT_ALL, ui);
-    lv_obj_add_event_cb(ui->screen_carTrain_btn_switch, screen_carTrain_btn_switch_event_handler, LV_EVENT_ALL, ui);
-    lv_obj_add_event_cb(ui->screen_carTrain_btn_login, screen_carTrain_btn_login_event_handler, LV_EVENT_ALL, ui);
-    lv_obj_add_event_cb(ui->screen_carTrain_btn_carTrainBK, screen_carTrain_btn_carTrainBK_event_handler, LV_EVENT_ALL, ui);
+    lv_obj_add_event_cb(ui->screen_carTrain_Text, screen_carTrain_event_handler, LV_EVENT_ALL, ui);
+    lv_obj_add_event_cb(ui->screen_carTrain_Text_btn_switch, screen_carTrain_Text_btn_switch_event_handler, LV_EVENT_ALL, ui);
+    lv_obj_add_event_cb(ui->screen_carTrain_Text_btn_login, screen_carTrain_Text_btn_login_event_handler, LV_EVENT_ALL, ui);
+    lv_obj_add_event_cb(ui->screen_carTrain_Text_btn_carTrainBK, screen_carTrain_Text_btn_carTrainBK_event_handler, LV_EVENT_ALL, ui);
 }

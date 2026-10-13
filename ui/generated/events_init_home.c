@@ -173,7 +173,7 @@ static void screen_home_btn_carTrain_event_handler (lv_event_t *e)
     switch (code) {
     case LV_EVENT_CLICKED:
     {
-        ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain, guider_ui.screen_carTrain_del, &guider_ui.screen_home_del, setup_scr_screen_carTrain, LV_SCR_LOAD_ANIM_FADE_ON, 200, 200, false, true);
+        ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain_login, guider_ui.screen_carTrain_login_del, &guider_ui.screen_home_del, setup_scr_screen_carTrain_login, LV_SCR_LOAD_ANIM_FADE_ON, 200, 200, false, true);
         break;
     }
     default:

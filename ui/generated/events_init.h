@@ -31,6 +31,10 @@ void events_init_screen_clock(lv_ui *ui);
 void events_init_screen_video(lv_ui *ui);
 void events_init_screen_carDashboard(lv_ui *ui);
 void events_init_screen_carTrain(lv_ui *ui);
+void events_init_screen_carTrain_login(lv_ui *ui);
+void events_init_screen_carTrain_subject(lv_ui *ui);
+void events_init_screen_carTrain_slope(lv_ui *ui);
+void events_init_screen_carTrain_score(lv_ui *ui);
 
 #ifdef __cplusplus
 }

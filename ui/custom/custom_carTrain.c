@@ -1,9 +1,422 @@
 /*
- * custom_carTrain.c
- * carTrain 首页：左侧拨盘 + 右侧详情 + 全屏扩展
- * 全部控件动态创建，不依赖 guider 静态布局（仅保留登录窗和退出按钮）
+ * custom_carTrain.c — 坡道训练数据桥接实现
+ *
+ * 数据流：
+ *   obd2/uwb/mpu6050 services (IPC)
+ *     → sensor_fusion (融合)
+ *       → scoring_engine_feed() (评分)
+ *         → 50ms LVGL timer
+ *           → UI label 更新 + 状态图标 + 倒计时
  */
 
 #include "custom_carTrain.h"
+#include "custom_cam.h"
+#include "custom_font.h"
+#include "dev/sensor_fusion.h"
+#include "dev/scoring_engine.h"
+#include "services/service_manager.h"
+
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+
+/* ========== 全局状态 ========== */
+static struct {
+    lv_ui          *ui;
+    lv_timer_t     *timer;           /* 50ms 刷新定时器 */
+    bool            training;        /* 是否训练中 */
+    bool            paused;
+    uint32_t        countdown_s;     /* STOP 状态倒计时（秒） */
+    score_result_t  result;          /* 训练结果 */
+    bool            result_ready;
+    camera_ui_t    *cam;             /* V4L2 视频预览 */
+    bool            initialized;     /* 是否已初始化（防重复） */
+    bool            auto_start;      /* 初始化后自动开始训练（score 重训） */
+} g_carTrain;
+
+/* ========== 工具函数 ========== */
+
+static void set_label_text(lv_obj_t *label, const char *fmt, ...)
+{
+    if (!label) return;
+    char buf[64];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    lv_label_set_text(label, buf);
+}
+
+/* 状态图标：显示/隐藏 + 颜色 */
+static void update_status_icon(lv_obj_t *img, bool ok, const char *color)
+{
+    if (!img) return;
+    if (ok) {
+        lv_obj_add_flag(img, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_clear_flag(img, LV_OBJ_FLAG_HIDDEN);
+    }
+    (void)color;
+}
+
+/* 根据距离返回进度条值（0-100） */
+static int32_t distance_to_bar(float cm, float max_cm)
+{
+    int32_t val = (int32_t)(fabsf(cm) / max_cm * 100.0f);
+    if (val > 100) val = 100;
+    return 100 - val;
+}
+
+/* ========== 评分事件回调 ========== */
+
+static void on_score_event(const score_event_t *event, void *user_data)
+{
+    (void)user_data;
+
+    printf("[SCORE] R%02d: %s | 扣%d分 | %s\n",
+           event->rule_id, event->description,
+           event->points, event->is_fatal ? "不合格" : "扣分");
+
+    /* 更新 slope 页面实时扣分 */
+    if (g_carTrain.ui && g_carTrain.ui->screen_carTrain_slope_label_countScore) {
+        int total = scoring_engine_get_current_deduction();
+        set_label_text(g_carTrain.ui->screen_carTrain_slope_label_countScore,
+                       "%d", total);
+    }
+
+    /* TODO: 弹窗报警 + 蜂鸣器 + LED */
+}
+
+/* ========== 状态变更回调 ========== */
+
+static void on_state_change(train_state_t old_state, train_state_t new_state,
+                            void *user_data)
+{
+    (void)user_data;
+    (void)old_state;
+
+    printf("[ENGINE] state: %d → %d\n", old_state, new_state);
+
+    if (!g_carTrain.ui || !g_carTrain.ui->screen_carTrain_slope_label_state) return;
+
+    switch (new_state) {
+    case TRAIN_IDLE:
+        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "待机");
+        break;
+    case TRAIN_PREPARE:
+        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "准备");
+        break;
+    case TRAIN_UPHILL:
+        g_carTrain.countdown_s = 0;
+        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "上坡中");
+        break;
+    case TRAIN_STOP:
+        g_carTrain.countdown_s = 30;
+        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "定点停车");
+        break;
+    case TRAIN_START:
+        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "起步中");
+        break;
+    case TRAIN_FINISH:
+        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "结束");
+        break;
+    }
+}
+
+/* ========== 50ms LVGL 定时器 ========== */
+
+static void carTrain_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    lv_ui *ui = g_carTrain.ui;
+    if (!ui) return;
+    if (!g_carTrain.training || g_carTrain.paused) return;
+
+    /* 1. 读取融合数据 */
+    Fusion_Data_t data;
+    int ret = sensor_fusion_get_data(&data);
+    if (ret != 0) return;
+
+    /* 2. 喂给评分引擎 */
+    scoring_engine_feed(&data);
+
+    /* 3. 刷新 slope 页面 UI */
+    lv_obj_t *slope = ui->screen_carTrain_slope;
+    if (!slope || !lv_obj_is_valid(slope)) return;
+
+    /* 车速 */
+    float speed = data.obd2_valid ? data.vehicle_speed_kmh : data.speed_fused_kmh;
+    set_label_text(ui->screen_carTrain_slope_label_speedNum, "%.0f", speed);
+
+    /* 转速 */
+    if (data.obd2_valid) {
+        set_label_text(ui->screen_carTrain_slope_label_rotateNum, "%.0f", data.engine_rpm);
+    }
+
+    /* 坡度角 */
+    set_label_text(ui->screen_carTrain_slope_label_slop, "%.0f°", data.pitch_deg);
+
+    /* 前保险杠距离 */
+    if (data.uwb_valid) {
+        set_label_text(ui->screen_carTrain_slope_label_frontNum, "%.0f", data.distance_cm);
+    }
+
+    /* 右边距（暂用距离替代，实际需要两个 UWB） */
+    if (data.uwb_valid) {
+        set_label_text(ui->screen_carTrain_slope_label_rightNum, "%.0f", data.distance_cm);
+    }
+
+    /* 扣分累计 */
+    int deduction = scoring_engine_get_current_deduction();
+    set_label_text(ui->screen_carTrain_slope_label_countScore, "%d", deduction);
+
+    /* 倒计时 + 进度条（仅在 STOP 状态） */
+    train_state_t st = scoring_engine_get_state();
+    if (st == TRAIN_STOP && g_carTrain.countdown_s > 0) {
+        set_label_text(ui->screen_carTrain_slope_label_countDown,
+                       "%d", g_carTrain.countdown_s);
+        lv_bar_set_value(ui->screen_carTrain_slope_bar_countDown,
+                         100 - g_carTrain.countdown_s * 100 / 30, LV_ANIM_OFF);
+    } else if (st != TRAIN_STOP) {
+        set_label_text(ui->screen_carTrain_slope_label_countDown, "--");
+        lv_bar_set_value(ui->screen_carTrain_slope_bar_countDown, 0, LV_ANIM_OFF);
+    }
+
+    /* 状态图标 */
+    if (data.obd2_valid) {
+        update_status_icon(ui->screen_carTrain_slope_img_safetyBelt, true, "green");
+        update_status_icon(ui->screen_carTrain_slope_img_parkingBrake,
+                           data.handbrake == 1, "red");
+        update_status_icon(ui->screen_carTrain_slope_img_carDoor, true, "green");
+    }
+}
+
+/* ========== 倒计时独立定时器（1Hz） ========== */
+
+static void countdown_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    train_state_t st = scoring_engine_get_state();
+
+    if (st == TRAIN_STOP && g_carTrain.countdown_s > 0) {
+        g_carTrain.countdown_s--;
+    }
+}
+
+/* ========== 公开 API ========== */
+
+void carTrain_slope_init(lv_ui *ui)
+{
+    /* 防止重复初始化（从 subject 多次进入） */
+    if (g_carTrain.initialized) {
+        printf("[carTrain] already initialized, skipping\n");
+        g_carTrain.ui = ui;
+        return;
+    }
+
+    g_carTrain.ui = ui;
+
+    /* 1. 初始化传感器融合（连接 D-Bus） */
+    int ret = sensor_fusion_init(NULL);
+    if (ret != 0) {
+        printf("[carTrain] sensor_fusion_init failed: %d\n", ret);
+    }
+
+    /* 2. 启动必需的传感器服务进程 */
+    svc_start("obd2");
+    svc_start("uwb");
+    svc_start("mpu6050");
+
+    /* 3. 初始化评分引擎（使用默认配置） */
+    scoring_config_t cfg;
+    scoring_engine_get_default_config(&cfg);
+    scoring_engine_init(&cfg, on_score_event, on_state_change, NULL);
+
+    /* 4. 创建 50ms 刷新定时器（先暂停，训练开始后再启动） */
+    g_carTrain.timer = lv_timer_create(carTrain_timer_cb, 50, NULL);
+    lv_timer_pause(g_carTrain.timer);
+
+    /* 5. 倒计时定时器（1Hz，独立于刷新） */
+    lv_timer_create(countdown_timer_cb, 1000, NULL);
+
+    /* 6. 初始化 V4L2 摄像头（进入 slope 即启动 camera_service 进程） */
+    if (ui->screen_carTrain_slope_canvas_cam) {
+        g_carTrain.cam = camera_ui_init(ui->screen_carTrain_slope_canvas_cam,
+                                        "/dev/video0", 176, 144, 30);
+        printf("[carTrain] camera preview %s\n",
+               g_carTrain.cam ? "initialized" : "failed");
+    }
+
+    g_carTrain.initialized = true;
+    printf("[carTrain] slope module initialized\n");
+
+    /* 动态中文标签使用 FreeType 字体，确保不会缺字 */
+    if (ui->screen_carTrain_slope_label_state) {
+        lv_obj_set_style_text_font(ui->screen_carTrain_slope_label_state,
+                                   custom_font_get(), LV_PART_MAIN);
+    }
+
+    if (g_carTrain.auto_start) {
+        g_carTrain.auto_start = false;
+        carTrain_start_training();
+    }
+}
+
+void carTrain_start_training(void)
+{
+    if (g_carTrain.training) return;
+
+    extern char login_buf[8];
+    const char *student_id = (login_buf[0] != '\0') ? login_buf : "2026001";
+    scoring_engine_set_student(student_id, "坡道定点停车与起步");
+    scoring_engine_start();
+
+    g_carTrain.training   = true;
+    g_carTrain.paused     = false;
+    g_carTrain.countdown_s = 0;
+
+    /* 启动 50ms 刷新定时器 */
+    if (g_carTrain.timer) {
+        lv_timer_resume(g_carTrain.timer);
+    }
+
+    /* 启动 V4L2 视频预览 */
+    if (g_carTrain.cam) {
+        camera_ui_start(g_carTrain.cam);
+    }
+
+    printf("[carTrain] training started\n");
+}
+
+void carTrain_pause_training(void)
+{
+    g_carTrain.paused = !g_carTrain.paused;
+    scoring_engine_pause(g_carTrain.paused);
+
+    if (g_carTrain.timer) {
+        if (g_carTrain.paused) {
+            lv_timer_pause(g_carTrain.timer);
+        } else {
+            lv_timer_resume(g_carTrain.timer);
+        }
+    }
+
+    /* 暂停/恢复摄像头 */
+    if (g_carTrain.cam) {
+        if (g_carTrain.paused) {
+            camera_ui_stop(g_carTrain.cam);
+        } else {
+            camera_ui_start(g_carTrain.cam);
+        }
+    }
+
+    printf("[carTrain] training %s\n", g_carTrain.paused ? "paused" : "resumed");
+}
+
+void carTrain_end_training(void)
+{
+    if (!g_carTrain.training) return;
+
+    g_carTrain.training = false;
+
+    /* 停止定时器 */
+    if (g_carTrain.timer) {
+        lv_timer_pause(g_carTrain.timer);
+    }
+
+    /* 停止并销毁视频预览（旧 canvas 会被替换，需完全清理） */
+    if (g_carTrain.cam) {
+        camera_ui_deinit(g_carTrain.cam);
+        g_carTrain.cam = NULL;
+    }
+
+    /* 获取结果 */
+    memset(&g_carTrain.result, 0, sizeof(score_result_t));
+    scoring_engine_stop(&g_carTrain.result);
+    g_carTrain.result_ready = true;
+
+    printf("[carTrain] training ended, score=%d, passed=%d\n",
+           g_carTrain.result.total_score, g_carTrain.result.passed);
+
+    /* 跳转到评分页面 */
+    ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain_score,
+                          guider_ui.screen_carTrain_score_del,
+                          &guider_ui.screen_carTrain_slope_del,
+                          setup_scr_screen_carTrain_score,
+                          LV_SCR_LOAD_ANIM_FADE_ON, 200, 200, false, true);
+}
+
+void carTrain_restart_training(void)
+{
+    g_carTrain.training   = false;
+    g_carTrain.paused     = false;
+    g_carTrain.countdown_s = 0;
+    memset(&g_carTrain.result, 0, sizeof(score_result_t));
+    g_carTrain.result_ready = false;
+
+    /* 停止当前预览流 */
+    if (g_carTrain.cam) {
+        camera_ui_stop(g_carTrain.cam);
+    }
+
+    /* 重新初始化引擎 */
+    scoring_config_t cfg;
+    scoring_engine_get_default_config(&cfg);
+    scoring_engine_init(&cfg, on_score_event, on_state_change, NULL);
+
+    if (g_carTrain.timer) {
+        lv_timer_pause(g_carTrain.timer);
+    }
+
+    carTrain_start_training();
+}
+
+lv_ui *carTrain_get_ui(void)
+{
+    return g_carTrain.ui;
+}
+
+const score_result_t *carTrain_get_result(void)
+{
+    if (!g_carTrain.result_ready) return NULL;
+    return &g_carTrain.result;
+}
+
+void carTrain_mark_reinit(void)
+{
+    g_carTrain.initialized = false;
+    g_carTrain.auto_start  = true;
+    printf("[carTrain] marked for reinit + auto start\n");
+}
+
+void carTrain_slope_deinit(void)
+{
+    printf("[carTrain] slope deinit\n");
+
+    /* 停止训练定时器 */
+    if (g_carTrain.timer) {
+        lv_timer_pause(g_carTrain.timer);
+    }
+
+    /* 停止并销毁 V4L2 摄像头 → 内部会调用 svc_stop("camera") */
+    if (g_carTrain.cam) {
+        camera_ui_deinit(g_carTrain.cam);
+        g_carTrain.cam = NULL;
+    }
+
+    /* 停止 obd2/uwb/mpu6050 传感器服务 */
+    svc_stop("obd2");
+    svc_stop("uwb");
+    svc_stop("mpu6050");
+
+    /* 反初始化评分引擎和传感器融合 */
+    scoring_engine_deinit();
+    sensor_fusion_deinit();
+
+    g_carTrain.training      = false;
+    g_carTrain.paused        = false;
+    g_carTrain.result_ready  = false;
+    memset(&g_carTrain, 0, sizeof(g_carTrain));
+}
