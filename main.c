@@ -81,8 +81,8 @@ int main(int argc, char *argv[])
     ipc_audio_init(PROTO_BUS_ADDRESS);
 
     /* Initialize extra libraries (PNG, JPEG, etc.) */
-    lv_extra_init();
-    printf("LVGL extra libraries initialized\n");
+    // lv_extra_init();
+    // printf("LVGL extra libraries initialized\n");
 
     setup_ui(&guider_ui);
     events_init(&guider_ui);

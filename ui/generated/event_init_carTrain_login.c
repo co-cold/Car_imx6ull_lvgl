@@ -39,7 +39,7 @@ static void screen_carTrain_login_event_handler(lv_event_t *e)
                                   guider_ui.screen_home_del,
                                   &guider_ui.screen_carTrain_login_del,
                                   setup_scr_screen_home,
-                                  LV_SCR_LOAD_ANIM_MOVE_LEFT, 200, 200, false, true);
+                                  LV_SCR_LOAD_ANIM_FADE_ON, 200, 200, false, true);
             break;
         }
         default:

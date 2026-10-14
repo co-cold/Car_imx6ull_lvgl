@@ -83,7 +83,7 @@ static void screen_carTrain_subject_btn_back_event_handler(lv_event_t *e)
                           guider_ui.screen_carTrain_login_del,
                           &guider_ui.screen_carTrain_subject_del,
                           setup_scr_screen_carTrain_login,
-                          LV_SCR_LOAD_ANIM_OVER_RIGHT, 200, 200, false, true);
+                          LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 200, false, true);
 }
 
 /* 页面加载时同步学员编号，默认选中坡道定点停车 */

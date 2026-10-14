@@ -224,6 +224,11 @@ void carTrain_slope_init(lv_ui *ui)
         printf("[carTrain] sensor_fusion_init failed: %d\n", ret);
     }
 
+    /* 1.5 先停止已有服务进程，避免引用计数累积泄漏 */
+    svc_stop("obd2");
+    svc_stop("uwb");
+    svc_stop("mpu6050");
+
     /* 2. 启动必需的传感器服务进程 */
     svc_start("obd2");
     svc_start("uwb");
@@ -313,6 +318,16 @@ void carTrain_pause_training(void)
     }
 
     printf("[carTrain] training %s\n", g_carTrain.paused ? "paused" : "resumed");
+
+    /* 更新按钮文字 + 使用动态中文字体 */
+    if (g_carTrain.ui && g_carTrain.ui->screen_carTrain_slope_btn_stop) {
+        lv_obj_t *btn = g_carTrain.ui->screen_carTrain_slope_btn_stop;
+        lv_obj_t *label = lv_obj_get_child(btn, 0);
+        if (label) {
+            lv_label_set_text(label, g_carTrain.paused ? "继续" : "暂停");
+            lv_obj_set_style_text_font(label, custom_font_get(), LV_PART_MAIN);
+        }
+    }
 }
 
 void carTrain_end_training(void)
@@ -387,8 +402,8 @@ const score_result_t *carTrain_get_result(void)
 void carTrain_mark_reinit(void)
 {
     g_carTrain.initialized = false;
-    g_carTrain.auto_start  = true;
-    printf("[carTrain] marked for reinit + auto start\n");
+    g_carTrain.auto_start  = false;
+    printf("[carTrain] marked for reinit (manual start)\n");
 }
 
 void carTrain_slope_deinit(void)

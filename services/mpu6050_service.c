@@ -14,7 +14,7 @@
 
 #include "mpu6050_drv.h"
 #include "ipc/lvgl_dbus_protocol.h"
-#define DEFAULT_DEVICE "/dev/I2C1_mpu6050"
+#define DEFAULT_DEVICE "/dev/i2c-0"
 
 static volatile int g_running = 1;
 static DBusConnection *g_conn = NULL;

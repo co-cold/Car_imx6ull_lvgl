@@ -292,14 +292,8 @@ int mpu6050_drv_autodetect(char *device_out, size_t size)
 {
     if (!device_out || size == 0) return -1;
 
-    /* 1. 野火 I2C 字符设备 */
-    if (access("/dev/I2C1_mpu6050", F_OK) == 0) {
-        snprintf(device_out, size, "/dev/I2C1_mpu6050");
-        printf("[mpu6050_drv] autodetect: found /dev/I2C1_mpu6050\n");
-        return 0;
-    }
-
-    /* 2. IIO 子系统设备 */
+    /* 1. 优先 IIO 子系统（内核驱动已占用，用户态走 sysfs 读数据，
+     *    不再额外发起 I2C 事务，避免和同总线上的 GT1151 触屏冲突） */
     for (int i = 0; i < 10; i++) {
         char path[128];
         snprintf(path, sizeof(path),
@@ -314,6 +308,20 @@ int mpu6050_drv_autodetect(char *device_out, size_t size)
             printf("[mpu6050_drv] autodetect: found MPU6050 at iio:device%d\n", i);
             return 0;
         }
+    }
+
+    /* 2. 备用：直接 I2C 字符设备（i2c-0，MPU6050 实际所在总线） */
+    if (access("/dev/i2c-0", F_OK) == 0) {
+        snprintf(device_out, size, "/dev/i2c-0");
+        printf("[mpu6050_drv] autodetect: using /dev/i2c-0\n");
+        return 0;
+    }
+
+    /* 3. 兜底：野火 I2C 字符设备（旧版内核） */
+    if (access("/dev/I2C1_mpu6050", F_OK) == 0) {
+        snprintf(device_out, size, "/dev/I2C1_mpu6050");
+        printf("[mpu6050_drv] autodetect: using /dev/I2C1_mpu6050\n");
+        return 0;
     }
 
     fprintf(stderr, "[mpu6050_drv] autodetect: no MPU6050 found\n");

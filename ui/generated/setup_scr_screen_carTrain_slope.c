@@ -467,7 +467,7 @@ void setup_scr_screen_carTrain_slope(lv_ui *ui)
     //Write codes screen_carTrain_slope_btn_restart
     ui->screen_carTrain_slope_btn_restart = lv_btn_create(ui->screen_carTrain_slope);
     ui->screen_carTrain_slope_btn_restart_label = lv_label_create(ui->screen_carTrain_slope_btn_restart);
-    lv_label_set_text(ui->screen_carTrain_slope_btn_restart_label, "重新开始");
+    lv_label_set_text(ui->screen_carTrain_slope_btn_restart_label, "查看规则");
     lv_label_set_long_mode(ui->screen_carTrain_slope_btn_restart_label, LV_LABEL_LONG_WRAP);
     lv_obj_align(ui->screen_carTrain_slope_btn_restart_label, LV_ALIGN_CENTER, 0, 0);
     lv_obj_set_style_pad_all(ui->screen_carTrain_slope_btn_restart, 0, LV_STATE_DEFAULT);
