@@ -54,7 +54,15 @@ static struct {
     bool             uwb_valid;
     bool             mpu6050_valid;
     bool             obd2_valid;
+
+    /* 各源是否已初始化（用于 deinit 时只清理已初始化的源） */
+    unsigned int     init_mask;
 } g_fusion;
+
+/* init_mask 位定义 */
+#define FUSION_INIT_UWB     (1u << 0)
+#define FUSION_INIT_MPU6050 (1u << 1)
+#define FUSION_INIT_OBD2    (1u << 2)
 
 static uint32_t get_time_ms(void)
 {
@@ -173,30 +181,65 @@ static void on_obd2_data(const Obd2_Data_t *obd2, void *user_data)
 
 int sensor_fusion_init(const char *bus_address)
 {
-    memset(&g_fusion, 0, sizeof(g_fusion));
-    pthread_mutex_init(&g_fusion.mutex, NULL);
-
-    if (ipc_uwb_init(bus_address, on_uwb_data, NULL) != 0) {
-        fprintf(stderr, "[fusion] ipc_uwb init failed\n");
+    uint8_t first = (g_fusion.init_mask == 0);
+    if (first) {
+        memset(&g_fusion, 0, sizeof(g_fusion));
+        pthread_mutex_init(&g_fusion.mutex, NULL);
     }
 
-    if (ipc_mpu6050_init(bus_address, on_mpu6050_data, NULL) != 0) {
-        fprintf(stderr, "[fusion] ipc_mpu6050 init failed\n");
+    if (!(g_fusion.init_mask & FUSION_INIT_UWB)) {
+        if (ipc_uwb_init(bus_address, on_uwb_data, NULL) == 0)
+            g_fusion.init_mask |= FUSION_INIT_UWB;
+        else
+            fprintf(stderr, "[fusion] ipc_uwb init failed\n");
     }
 
-    if (ipc_obd2_init(bus_address, on_obd2_data, NULL) != 0) {
-        fprintf(stderr, "[fusion] ipc_obd2 init failed\n");
+    if (!(g_fusion.init_mask & FUSION_INIT_MPU6050)) {
+        if (ipc_mpu6050_init(bus_address, on_mpu6050_data, NULL) == 0)
+            g_fusion.init_mask |= FUSION_INIT_MPU6050;
+        else
+            fprintf(stderr, "[fusion] ipc_mpu6050 init failed\n");
+    }
+
+    if (!(g_fusion.init_mask & FUSION_INIT_OBD2)) {
+        if (ipc_obd2_init(bus_address, on_obd2_data, NULL) == 0)
+            g_fusion.init_mask |= FUSION_INIT_OBD2;
+        else
+            fprintf(stderr, "[fusion] ipc_obd2 init failed\n");
     }
 
     printf("[fusion] initialized, bus=%s\n", bus_address);
     return 0;
 }
 
+/* 只初始化 OBD-2 源（仪表盘用）：跳过 uwb/mpu6050，避免服务未启动时白等超时 */
+int sensor_fusion_init_obd2(const char *bus_address)
+{
+    if (!(g_fusion.init_mask & FUSION_INIT_OBD2)) {
+        if (g_fusion.init_mask == 0) {
+            memset(&g_fusion, 0, sizeof(g_fusion));
+            pthread_mutex_init(&g_fusion.mutex, NULL);
+        }
+        if (ipc_obd2_init(bus_address, on_obd2_data, NULL) == 0) {
+            g_fusion.init_mask |= FUSION_INIT_OBD2;
+        } else {
+            fprintf(stderr, "[fusion] ipc_obd2 init failed\n");
+            return -1;
+        }
+    }
+    printf("[fusion] obd2-only initialized\n");
+    return 0;
+}
+
 void sensor_fusion_deinit(void)
 {
-    ipc_uwb_deinit();
-    ipc_mpu6050_deinit();
-    ipc_obd2_deinit();
+    if (g_fusion.init_mask & FUSION_INIT_UWB)
+        ipc_uwb_deinit();
+    if (g_fusion.init_mask & FUSION_INIT_MPU6050)
+        ipc_mpu6050_deinit();
+    if (g_fusion.init_mask & FUSION_INIT_OBD2)
+        ipc_obd2_deinit();
+    g_fusion.init_mask = 0;
     pthread_mutex_destroy(&g_fusion.mutex);
     printf("[fusion] deinitialized\n");
 }

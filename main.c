@@ -54,6 +54,16 @@ int lvgl_init()
     lv_indev_drv_register(&indev_drv_1);
 }
 
+static volatile sig_atomic_t g_running = 1;
+
+/* SIGTERM/SIGINT：置退出标志，主循环退出后统一走 svc_shutdown_all 回收子进程 */
+static void term_handler(int sig)
+{
+    (void)sig;
+    g_running = 0;
+}
+
+/* 统一回收本进程的所有（非 service_manager 管理的）已退出子进程 */
 static void reap_child(int sig)
 {
     (void)sig;
@@ -67,6 +77,10 @@ int main(int argc, char *argv[])
     mem_trace_init();
 
     signal(SIGCHLD, reap_child);
+
+    /* SIGTERM/SIGINT 优雅退出：先让 service_manager 回收全部服务，不留僵尸 */
+    signal(SIGTERM, term_handler);
+    signal(SIGINT,  term_handler);
 
     /* 注册所有可用的服务元信息（不实际启动，由各 App UI 按需调用 svc_start） */
     svc_register("camera",  "./camera_service");
@@ -89,12 +103,13 @@ int main(int argc, char *argv[])
     custom_init(&guider_ui);
 
     /* 事件循环：统一调用 ipc_base_dispatch_all，不再硬编码各模块 dispatch */
-    while(1) {
+    while(g_running) {
         lv_timer_handler();
         ipc_base_dispatch_all(0);
         usleep(5000);
     }
 
+    printf("[main] shutdown...\n");
     svc_shutdown_all();
     ipc_audio_deinit();
     return 0;

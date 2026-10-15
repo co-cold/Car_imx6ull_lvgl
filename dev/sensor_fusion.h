@@ -69,7 +69,8 @@ typedef struct {
 typedef void (*fusion_data_cb_t)(const Fusion_Data_t *data, void *user_data);
 
 // ========== 融合接口 ==========
-int  sensor_fusion_init(const char *bus_address);       // 初始化（连接 D-Bus）
+int  sensor_fusion_init(const char *bus_address);       // 初始化全部源（连接 D-Bus）
+int  sensor_fusion_init_obd2(const char *bus_address);   // 仅初始化 OBD-2 源（仪表盘）
 void sensor_fusion_deinit(void);                         // 反初始化
 
 int  sensor_fusion_get_data(Fusion_Data_t *data);       // 获取融合数据（线程安全）

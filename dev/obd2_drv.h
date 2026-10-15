@@ -17,15 +17,19 @@
 #include <pthread.h>
 #include <stdbool.h>
 
-/* OBD-II 完整诊断数据（SAE J1979 标准 PID） */
+/* OBD-II 完整诊断数据（SAE J1979 标准 PID + 自定义车身帧扩展） */
 typedef struct {
     float   rpm;              /* 发动机转速 (RPM)        PID 0x0C */
     float   speed_kmh;        /* 车速 (km/h)             PID 0x0D */
     float   coolant_temp;     /* 冷却液温度 (°C)         PID 0x05 */
     float   throttle_pct;     /* 节气门位置 (%)          PID 0x11 */
     float   engine_load;      /* 发动机负荷 (%)          PID 0x04 */
-    int     gear;             /* 挡位 (0=空挡, 1~6, -1=R 驻车0) 扩展 */
-    int     handbrake;        /* 驻车制动 (0=未拉, 1=拉起)  扩展 */
+    int     gear;             /* 挡位 (0=P 1=R 2=N 3=1挡 4=D) 由 0x360 提供 */
+    int     handbrake;        /* 驻车制动 (0=未拉, 1=拉起) 由 0x360.D2 提供 */
+    int     brake;            /* 刹车踏板 (0=未踩, 1=踩下) 由 0x360.D1 提供 */
+    int     seatbelt;         /* 安全带 (0=未系, 1=系上)  由 0x361.D0 提供 */
+    int     door;             /* 车门   (0=关,   1=开)   由 0x361.D1 提供 */
+    int     turn_left;        /* 左转向灯 (0=关, 1=闪)   由 0x361.D2 提供 */
     int     connected;        /* ECU 是否响应（1=连接，0=断连） */
 } Obd2_Data_t;
 

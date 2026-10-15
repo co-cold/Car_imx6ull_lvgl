@@ -37,6 +37,10 @@
 #define OBD2_RESPONSE_ID_MIN 0x7E8
 #define OBD2_RESPONSE_ID_MAX 0x7EF
 
+/* 自定义车身状态帧（模拟器周期广播，100ms） */
+#define OBD2_ID_BODY_BASIC   0x360   /* D0=档位  D1=刹车  D2=手刹 */
+#define OBD2_ID_BODY_STATUS  0x361   /* D0=安全带 D1=车门  D2=左转向灯 */
+
 #define PID_ENGINE_RPM       0x0C
 #define PID_VEHICLE_SPEED    0x0D
 #define PID_COOLANT_TEMP     0x05
@@ -95,9 +99,11 @@ static int socketcan_init(obd2_drv_t *drv)
         return -1;
     }
 
-    /* 只接收 OBD-II 响应帧 (0x7E8~0x7EF) */
-    struct can_filter filters[1] = {
+    /* 只接收 OBD-II 响应帧 (0x7E0~0x7EF) 和自定义车身帧 (0x360/0x361) */
+    struct can_filter filters[3] = {
         { .can_id = OBD2_RESPONSE_ID_MIN, .can_mask = 0x7F0 },
+        { .can_id = OBD2_ID_BODY_BASIC,  .can_mask = 0x7FF },
+        { .can_id = OBD2_ID_BODY_STATUS, .can_mask = 0x7FF },
     };
 
     if (setsockopt(drv->sockfd, SOL_CAN_RAW, CAN_RAW_FILTER,
@@ -125,6 +131,30 @@ static void send_pid_request(obd2_drv_t *drv, uint8_t pid)
     } else {
         drv->tx_count++;
     }
+}
+
+/* 解析自定义车身状态帧（0x360/0x361），返回 0=识别到  -1=忽略 */
+static int parse_custom_frame(const struct can_frame *frame, Obd2_Data_t *obd2)
+{
+    if (frame->can_dlc < 3) return -1;
+
+    if (frame->can_id == OBD2_ID_BODY_BASIC) {
+        /* D0=档位  D1=刹车  D2=手刹 */
+        obd2->gear      = frame->data[0];
+        obd2->brake     = frame->data[1] ? 1 : 0;
+        obd2->handbrake = frame->data[2] ? 1 : 0;
+        return 0;
+    }
+
+    if (frame->can_id == OBD2_ID_BODY_STATUS) {
+        /* D0=安全带  D1=车门  D2=左转向灯 */
+        obd2->seatbelt  = frame->data[0] ? 1 : 0;
+        obd2->door      = frame->data[1] ? 1 : 0;
+        obd2->turn_left = frame->data[2] ? 1 : 0;
+        return 0;
+    }
+
+    return -1;
 }
 
 static int parse_obd2_response(const struct can_frame *frame, Obd2_Data_t *obd2)
@@ -217,6 +247,12 @@ static void *rx_thread(void *arg)
             if (drv->state == OBD2_STATE_CONNECTING) {
                 drv->state = OBD2_STATE_RUNNING;   /* 首个有效响应，进入运行态 */
             }
+        } else if (frame.can_id == OBD2_ID_BODY_BASIC ||
+                   frame.can_id == OBD2_ID_BODY_STATUS) {
+            /* 自定义车身状态帧：无需改变连接状态，仅更新开关量 */
+            pthread_mutex_lock(&drv->data_mutex);
+            parse_custom_frame(&frame, &drv->obd2);
+            pthread_mutex_unlock(&drv->data_mutex);
         }
     }
 

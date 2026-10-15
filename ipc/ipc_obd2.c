@@ -28,7 +28,7 @@ static void parse_obd2_msg(DBusMessage *msg)
     dbus_error_init(&err);
 
     double rpm, speed, coolant, throttle, load;
-    int32_t gear, handbrake, connected;
+    int32_t gear, handbrake, brake, seatbelt, door, turn_left, connected;
 
     if (!dbus_message_get_args(msg, &err,
             DBUS_TYPE_DOUBLE, &rpm,
@@ -38,6 +38,10 @@ static void parse_obd2_msg(DBusMessage *msg)
             DBUS_TYPE_DOUBLE, &load,
             DBUS_TYPE_INT32,  &gear,
             DBUS_TYPE_INT32,  &handbrake,
+            DBUS_TYPE_INT32,  &brake,
+            DBUS_TYPE_INT32,  &seatbelt,
+            DBUS_TYPE_INT32,  &door,
+            DBUS_TYPE_INT32,  &turn_left,
             DBUS_TYPE_INT32,  &connected,
             DBUS_TYPE_INVALID)) {
         fprintf(stderr, "[ipc_obd2] get_args failed: %s\n", err.message);
@@ -53,6 +57,10 @@ static void parse_obd2_msg(DBusMessage *msg)
     d.engine_load   = (float)load;
     d.gear          = gear;
     d.handbrake     = handbrake;
+    d.brake         = brake;
+    d.seatbelt      = seatbelt;
+    d.door          = door;
+    d.turn_left     = turn_left;
     d.connected     = connected;
 
     pthread_mutex_lock(&g_data_mutex);

@@ -287,11 +287,12 @@ static void check_R14(const Fusion_Data_t *data)
     }
 }
 
-/* R15: 停车后未挂空挡 → 扣10分 */
+/* R15: 停车后未挂空挡/驻车挡 → 扣10分 */
 static void check_R15(const Fusion_Data_t *data)
 {
     if (!data->obd2_valid) return;
-    if (g_engine.state == TRAIN_STOP && data->gear != 0) {
+    /* 模拟器编码：0=P 1=R 2=N 3=1挡 4=D；停车应挂 N(2) 或 P(0) */
+    if (g_engine.state == TRAIN_STOP && data->gear != 0 && data->gear != 2) {
         push_event(RULE_GEAR_NEUTRAL, "停车未挂空挡", 10, false);
     }
 }
@@ -300,7 +301,8 @@ static void check_R15(const Fusion_Data_t *data)
 static void check_R16(const Fusion_Data_t *data)
 {
     if (!data->obd2_valid) return;
-    if (g_engine.state == TRAIN_START && data->gear != 1) {
+    /* 起步应挂 1挡，模拟器编码 3=1挡 */
+    if (g_engine.state == TRAIN_START && data->gear != 3) {
         push_event(RULE_GEAR_WRONG, "起步档位不正确", 10, false);
     }
 }

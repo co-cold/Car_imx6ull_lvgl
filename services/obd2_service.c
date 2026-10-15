@@ -39,6 +39,10 @@ static void emit_obd2_signal(DBusConnection *conn, const Obd2_Data_t *d)
     double load        = d->engine_load;
     int32_t gear       = d->gear;
     int32_t handbrake  = d->handbrake;
+    int32_t brake      = d->brake;
+    int32_t seatbelt   = d->seatbelt;
+    int32_t door       = d->door;
+    int32_t turn_left  = d->turn_left;
     int32_t connected  = d->connected;
 
     DBusMessageIter iter;
@@ -50,6 +54,10 @@ static void emit_obd2_signal(DBusConnection *conn, const Obd2_Data_t *d)
     dbus_message_iter_append_basic(&iter, DBUS_TYPE_DOUBLE, &load);
     dbus_message_iter_append_basic(&iter, DBUS_TYPE_INT32,  &gear);
     dbus_message_iter_append_basic(&iter, DBUS_TYPE_INT32,  &handbrake);
+    dbus_message_iter_append_basic(&iter, DBUS_TYPE_INT32,  &brake);
+    dbus_message_iter_append_basic(&iter, DBUS_TYPE_INT32,  &seatbelt);
+    dbus_message_iter_append_basic(&iter, DBUS_TYPE_INT32,  &door);
+    dbus_message_iter_append_basic(&iter, DBUS_TYPE_INT32,  &turn_left);
     dbus_message_iter_append_basic(&iter, DBUS_TYPE_INT32,  &connected);
 
     dbus_connection_send(conn, msg, NULL);
@@ -177,6 +185,9 @@ int main(int argc, char *argv[])
                 d.handbrake != last_data.handbrake ||
                 d.connected != last_data.connected) {
 
+                printf("[obd2_service] EMIT state=%d con=%d gear=%d spd=%.1f rpm=%.0f\n",
+                       (int)obd2_drv_get_state(&g_obd2_drv),
+                       d.connected, d.gear, d.speed_kmh, d.rpm);
                 emit_obd2_signal(g_conn, &d);
                 last_data = d;
                 last_valid = 1;
