@@ -206,6 +206,8 @@ int main(int argc, char *argv[])
         if (obd2_drv_get_data(&g_obd2_drv, &d) == 0) {
             /* 结构体整体比较：0x362 场景/阶段/完成标志变化也能触发广播 */
             if (!last_valid || memcmp(&d, &last_data, sizeof(Obd2_Data_t)) != 0) {
+                static int log_skip = 0;
+                if (!last_valid || (log_skip++ % 10) == 0)
                 printf("[obd2_service] EMIT st=%d con=%d sc=%d ph=%d/%d done=%d "
                        "gear=%d spd=%.1f rpm=%.0f thr=%.1f isotp[sf=%u ff=%u cf=%u fc=%u mf=%u]\n",
                        (int)obd2_drv_get_state(&g_obd2_drv),

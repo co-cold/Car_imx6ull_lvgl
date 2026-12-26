@@ -141,7 +141,7 @@ int ipc_uwb_init(const char *bus_address,
     ipc_base_watch_service(g_conn, UWB_SERVICE_NAME);
 
     /* 等待 uwb_service 上线 */
-    if (ipc_base_wait_for_service(g_conn, UWB_SERVICE_NAME, 25) == 0)
+    if (ipc_base_wait_for_service(g_conn, UWB_SERVICE_NAME, 100) == 0)
         g_service_connected = 1;
     else
         fprintf(stderr, "[ipc_uwb] WARNING: uwb_service not found after 500ms\n");

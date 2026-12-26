@@ -3,7 +3,13 @@
 # NFS 在线时： CARLVGL_DATA=/mnt/CarLvgl_data ./q.sh rules
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
-SHARE="${CARLVGL_DATA:-$HOME/CarLvgl_data}"
+if [ -n "$CARLVGL_DATA" ]; then
+    SHARE="$CARLVGL_DATA"
+elif grep -q "192.168.7.1:" /proc/mounts && [ -d /mnt/CarLvgl_data ]; then
+    SHARE=/mnt/CarLvgl_data
+else
+    SHARE="$HOME/CarLvgl_data"
+fi
 mkdir -p "$SHARE"
 export LD_LIBRARY_PATH=".:$LD_LIBRARY_PATH"
 export TRAINING_DB="$SHARE/training.db"

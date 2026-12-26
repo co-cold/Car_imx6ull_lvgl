@@ -187,7 +187,7 @@ int ipc_obd2_init(const char *bus_address,
         return -1;
     }
     ipc_base_watch_service(g_conn, OBD2_SERVICE_NAME);
-    if (ipc_base_wait_for_service(g_conn, OBD2_SERVICE_NAME, 25) == 0)
+    if (ipc_base_wait_for_service(g_conn, OBD2_SERVICE_NAME, 100) == 0)
         g_service_connected = 1;
     else
         fprintf(stderr, "[ipc_obd2] WARNING: obd2_service not found after 500ms\n");

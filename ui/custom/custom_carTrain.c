@@ -254,12 +254,6 @@ void carTrain_slope_init(lv_ui *ui)
 
     g_carTrain.ui = ui;
 
-    /* 1. 初始化传感器融合（连接 D-Bus） */
-    int ret = sensor_fusion_init(PROTO_BUS_ADDRESS);
-    if (ret != 0) {
-        printf("[carTrain] sensor_fusion_init failed: %d\n", ret);
-    }
-
     /* 1.5 先停止已有服务进程，避免引用计数累积泄漏 */
     svc_stop("obd2");
     svc_stop("uwb");
@@ -269,6 +263,12 @@ void carTrain_slope_init(lv_ui *ui)
     svc_start("obd2");
     svc_start("uwb");
     svc_start("mpu6050");
+
+    /* 2.5 服务注册后再初始化传感器融合（连接 D-Bus） */
+    int ret = sensor_fusion_init(PROTO_BUS_ADDRESS);
+    if (ret != 0) {
+        printf("[carTrain] sensor_fusion_init failed: %d\n", ret);
+    }
 
     /* 3. 初始化评分引擎：默认配置 + 局域网下发的规则参数（创新点：规则可远程更新） */
     scoring_config_t cfg;

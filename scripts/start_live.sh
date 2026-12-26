@@ -6,9 +6,15 @@
 # 用法： cd ~/CarLvgl && ./start_live.sh
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-SHARE="${CARLVGL_DATA:-$HOME/CarLvgl_data}"
+if [ -n "$CARLVGL_DATA" ]; then
+    SHARE="$CARLVGL_DATA"
+elif grep -q "192.168.7.1:" /proc/mounts && [ -d /mnt/CarLvgl_data ]; then
+    SHARE=/mnt/CarLvgl_data
+else
+    SHARE="$HOME/CarLvgl_data"
+fi
+mkdir -p "$SHARE"
 
-mkdir -p "$SHARE" || { echo "[ERR] 无法创建数据目录 $SHARE"; exit 1; }
 [ -w "$SHARE" ] || { echo "[ERR] 数据目录不可写 $SHARE"; exit 1; }
 
 export TRAINING_DB="$SHARE/training.db"

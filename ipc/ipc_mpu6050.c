@@ -119,7 +119,7 @@ int ipc_mpu6050_init(const char *bus_address,
     ipc_base_watch_service(g_conn, MPU6050_SERVICE_NAME);
 
     /* 等待 mpu6050_service 上线 */
-    if (ipc_base_wait_for_service(g_conn, MPU6050_SERVICE_NAME, 25) == 0)
+    if (ipc_base_wait_for_service(g_conn, MPU6050_SERVICE_NAME, 100) == 0)
         g_service_connected = 1;
     else
         fprintf(stderr, "[ipc_mpu6050] WARNING: mpu6050_service not found after 500ms\n");
