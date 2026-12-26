@@ -107,15 +107,19 @@ static struct {
 /* 登录缓冲区（与 custom_carTrain.c 共享） */
 char login_buf[8] = {0};
 static int login_len = 0;
+/* 最近一次成功登录的学员编号：返回登录页后 login_buf 会清空，查询页据此默认定位到该学员 */
+static char s_last_login[16] = {0};
 
 static bool ui_load_student(void);
 static void student_popup_show(void);
 static void header_num_cb(lv_event_t *e);
+static const char *nn(const char *s);
 
-/* 学员查询页（独立页面：左侧学员列表 + 右侧历次训练记录），由登录页入口进入 */
+/* 学员查询页（独立页面：左侧学员列表 + 右侧历次训练记录），登录页/科目页均可进入 */
 static void query_page_open(void);
 static lv_obj_t *s_query_scr = NULL;
 static bool      s_query_scr_del = false;
+static int       s_query_from_subject = 0;   /* 0=从登录页进入 1=从科目页进入（返回按钮回到对应页） */
 
 /* 摄像头 canvas 占位缓冲（176x144 RGB565），camera_ui_init 会替换为真实帧缓冲 */
 static lv_color_t g_cam_dummy[176 * 144];
@@ -631,6 +635,7 @@ static void login_confirm_cb(lv_event_t *e)
             g_ui.stu_ok = 0;
             return;
         }
+        snprintf(s_last_login, sizeof(s_last_login), "%s", login_buf);
         login_go_subject();
     } else if (r == 0) {
         carTrain_ui_show_tip("未查到该学员档案，请先建档或点「一键体验」", true);
@@ -646,6 +651,7 @@ static void login_onekey_cb(lv_event_t *e)
     storage_init(NULL);
     storage_student_ensure("2026001", "张伟", "C1", "李强");
     snprintf(login_buf, sizeof(login_buf), "2026001");
+    snprintf(s_last_login, sizeof(s_last_login), "%s", login_buf);
     login_len = 7;
     g_ui.stu_ok = 0;
     memset(&g_ui.stu, 0, sizeof(g_ui.stu));
@@ -657,6 +663,7 @@ static void login_onekey_cb(lv_event_t *e)
 static void login_query_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    s_query_from_subject = 0;
     query_page_open();
 }
 
@@ -761,9 +768,17 @@ void setup_scr_screen_carTrain_login(lv_ui *ui)
     lv_obj_add_event_cb(ui->screen_carTrain_login_btn_login02,
                         login_confirm_cb, LV_EVENT_CLICKED, ui);
 
-    /* 演示引导：说明示例学员与一键体验入口（真实学员需先在管理端建档） */
-    mk_label(right, "示例学员 2026001 张伟 · C1 · 可点「一键体验」", F_CN12, C_DIM,
-             20, 352, 312, LV_TEXT_ALIGN_CENTER);
+    /* 演示引导：示例学员提示按库里当前档案生成，管理员改名/改车型后这里同步 */
+    char demo_hint[96];
+    storage_student_t demo_stu;
+    if (storage_init(NULL) == 0 && storage_student_find("2026001", &demo_stu) == 1) {
+        snprintf(demo_hint, sizeof(demo_hint), "示例学员 %s %s · %s · 可点「一键体验」",
+                 demo_stu.id, nn(demo_stu.name),
+                 demo_stu.license_type[0] ? demo_stu.license_type : "--");
+    } else {
+        snprintf(demo_hint, sizeof(demo_hint), "点「一键体验」自动创建示例学员 2026001");
+    }
+    mk_label(right, demo_hint, F_CN12, C_DIM, 20, 352, 312, LV_TEXT_ALIGN_CENTER);
 
     anim_reg(right);
 
@@ -796,6 +811,7 @@ static lv_obj_t *s_q_rows[QUERY_MAX_STU];
 static storage_student_t s_q_stu[QUERY_MAX_STU];
 static int s_q_stu_n = 0;
 static int s_q_sel = -1;
+static char s_q_sel_id[16] = {0};       /* 当前选中/右侧正在展示的学员编号（刷新后保持） */
 
 static void query_page_open(void)
 {
@@ -898,6 +914,7 @@ static void query_student_cb(lv_event_t *e)
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
     if (idx < 0 || idx >= s_q_stu_n) return;
     s_q_sel = idx;
+    snprintf(s_q_sel_id, sizeof(s_q_sel_id), "%s", s_q_stu[idx].id);
     query_style_rows();
     query_show_student(idx);
 }
@@ -923,19 +940,38 @@ static void query_reload(void)
         if (s_q_recs) lv_obj_clean(s_q_recs);
         return;
     }
+    const char *cur_id = login_buf[0] ? login_buf : NULL;
     for (int i = 0; i < s_q_stu_n; i++) {
         storage_student_t *s = &s_q_stu[i];
+        bool is_cur = (cur_id && strcmp(s->id, cur_id) == 0);
         lv_obj_t *row = q_row_new(s_q_list, 212, 56);
         mk_label(row, q_nn(s->name), F_CN16, C_TEXT, 10, 5, 124, LV_TEXT_ALIGN_LEFT);
         mk_label(row, q_nn(s->id), F_CN12, C_MUTED, 126, 10, 76, LV_TEXT_ALIGN_RIGHT);
-        snprintf(buf, sizeof(buf), "%s · %s · %s", q_nn(s->license_type),
-                 q_nn(s->status), q_nn(s->coach));
-        lv_obj_t *l2 = mk_label(row, buf, F_CN12, C_PRIMARY, 10, 30, 192, LV_TEXT_ALIGN_LEFT);
+        snprintf(buf, sizeof(buf), "%s%s · %s · %s",
+                 is_cur ? "当前 · " : "",
+                 q_nn(s->license_type), q_nn(s->status), q_nn(s->coach));
+        lv_obj_t *l2 = mk_label(row, buf, F_CN12, is_cur ? C_OK : C_PRIMARY,
+                                10, 30, 192, LV_TEXT_ALIGN_LEFT);
         lv_label_set_long_mode(l2, LV_LABEL_LONG_DOT);
         lv_obj_add_event_cb(row, query_student_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         s_q_rows[i] = row;
     }
-    if (s_q_sel < 0 || s_q_sel >= s_q_stu_n) s_q_sel = 0;
+    /* 默认定位：保持当前选中 → 跟随已登录/最近登录学员 → 第一位学员 */
+    int sel = -1;
+    if (s_q_sel_id[0]) {
+        for (int i = 0; i < s_q_stu_n; i++)
+            if (strcmp(s_q_stu[i].id, s_q_sel_id) == 0) { sel = i; break; }
+    }
+    if (sel < 0) {
+        const char *pref = cur_id ? cur_id : s_last_login;
+        if (pref[0]) {
+            for (int i = 0; i < s_q_stu_n; i++)
+                if (strcmp(s_q_stu[i].id, pref) == 0) { sel = i; break; }
+        }
+    }
+    if (sel < 0) sel = 0;
+    s_q_sel = sel;
+    snprintf(s_q_sel_id, sizeof(s_q_sel_id), "%s", s_q_stu[sel].id);
     query_style_rows();
     query_show_student(s_q_sel);
 }
@@ -949,6 +985,15 @@ static void query_refresh_cb(lv_event_t *e)
 static void query_back_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    if (s_query_from_subject) {
+        /* 从科目页进来的，返回科目页（保持登录态） */
+        ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain_subject,
+                              guider_ui.screen_carTrain_subject_del,
+                              &s_query_scr_del,
+                              setup_scr_screen_carTrain_subject,
+                              LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 0, false, true);
+        return;
+    }
     ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain_login,
                           true,
                           &s_query_scr_del,
@@ -961,6 +1006,7 @@ void setup_scr_screen_carTrain_query(lv_ui *ui)
     lv_obj_t *scr = mk_screen(ui, &s_query_scr, &s_query_scr_del);
     s_q_list = s_q_recs = s_q_info = s_q_sum = s_q_badge = NULL;
     s_q_sel = -1;
+    s_q_sel_id[0] = '\0';   /* 每次进入按当前登录学员重新定位 */
 
     lv_obj_t *badge = NULL;
     lv_obj_t *hnum = mk_header(scr, "学员查询 · 档案与训练记录", "共 0 人", NULL, &badge);
@@ -1000,7 +1046,8 @@ void setup_scr_screen_carTrain_query(lv_ui *ui)
     anim_reg(right);
 
     /* —— 底部操作 —— */
-    lv_obj_t *back = mk_btn(scr, "返回登录", 20, 404, 120, 42, C_DISABLED, ui_cn_font_n(16));
+    lv_obj_t *back = mk_btn(scr, s_query_from_subject ? "返回科目" : "返回登录",
+                            20, 404, 120, 42, C_DISABLED, ui_cn_font_n(16));
     lv_obj_add_event_cb(back, query_back_cb, LV_EVENT_CLICKED, ui);
     lv_obj_t *ref = mk_btn(scr, "刷新", 152, 404, 96, 42, C_BLUE, ui_cn_font_n(16));
     lv_obj_add_event_cb(ref, query_refresh_cb, LV_EVENT_CLICKED, ui);
@@ -1068,6 +1115,13 @@ static void subject_back_cb(lv_event_t *e)
                           LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 0, false, true);
 }
 
+static void subject_query_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    s_query_from_subject = 1;
+    query_page_open();
+}
+
 void setup_scr_screen_carTrain_subject(lv_ui *ui)
 {
     lv_obj_t *scr = mk_screen(ui, &ui->screen_carTrain_subject,
@@ -1098,12 +1152,16 @@ void setup_scr_screen_carTrain_subject(lv_ui *ui)
         anim_reg(c);
     }
 
-    lv_obj_t *hint = mk_label(scr, "点击卡片选择科目 · 仅「坡道」已接入 CAN 数据",
-                              F_CN12, C_MUTED, 170, 402, 460, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *hint = mk_label(scr, "点卡片选科目 · 仅「坡道」接入 CAN 数据",
+                              F_CN12, C_MUTED, 318, 404, 320, LV_TEXT_ALIGN_CENTER);
     anim_reg(hint);
 
     ui->screen_carTrain_subject_btn_back =
         mk_btn(scr, "返回登录", 20, 392, 130, 40, C_DISABLED, ui_cn_font_n(16));
+    /* 登录后也能直接看档案与历次记录：默认定位到当前登录学员 */
+    lv_obj_t *qbtn = mk_btn(scr, "档案 · 记录", 176, 392, 132, 40, C_BLUE, ui_cn_font_n(16));
+    lv_obj_add_event_cb(qbtn, subject_query_cb, LV_EVENT_CLICKED, ui);
+    anim_reg(qbtn);
     ui->screen_carTrain_subject_btn_start =
         mk_btn(scr, "进入训练", 650, 392, 130, 40, C_PRIMARY, ui_cn_font_n(16));
     lv_obj_add_event_cb(ui->screen_carTrain_subject_btn_back,
