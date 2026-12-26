@@ -14,6 +14,8 @@
 #include "custom_font.h"
 #include "dev/sensor_fusion.h"
 #include "dev/scoring_engine.h"
+#include "dev/storage_mgr.h"
+#include "ipc/ipc_obd2.h"
 #include "services/service_manager.h"
 
 #include <math.h>
@@ -21,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <time.h>
 
 /* ========== 全局状态 ========== */
 static struct {
@@ -34,7 +37,21 @@ static struct {
     camera_ui_t    *cam;             /* V4L2 视频预览 */
     bool            initialized;     /* 是否已初始化（防重复） */
     bool            auto_start;      /* 初始化后自动开始训练（score 重训） */
+    volatile int    scene_done;      /* 0x362.D2 完成标志（D-Bus 线程只置位，LVGL 定时器消费） */
+    int             csv_id;          /* 本次训练 CSV 曲线文件编号 */
+    int             scenario;        /* 当前激励场景（1=A 合格, 2=B 违规） */
 } g_carTrain;
+
+/* ========== 剧本完成回调（来自 obd2_service 的 ScenarioDone 信号） ==========
+ * D-Bus dispatch 线程中调用，只置标志，不在回调里操作 LVGL 对象。 */
+static void on_scene_done(int scenario, int phase_count, int violation_mask, void *user_data)
+{
+    (void)phase_count; (void)user_data;
+    g_carTrain.scenario   = scenario;
+    g_carTrain.scene_done = 1;
+    printf("[carTrain] ScenarioDone from STM32: scenario=%d mask=0x%02X -> 自动结束训练并落库\n",
+           scenario, (unsigned)violation_mask);
+}
 
 /* ========== 工具函数 ========== */
 
@@ -139,8 +156,23 @@ static void carTrain_timer_cb(lv_timer_t *timer)
     int ret = sensor_fusion_get_data(&data);
     if (ret != 0) return;
 
+    /* 1.5 剧本单次跑完（0x362.D2=1）→ 自动结束训练、评分、落库 */
+    if (g_carTrain.scene_done) {
+        g_carTrain.scene_done = 0;
+        carTrain_end_training();
+        return;
+    }
+
     /* 2. 喂给评分引擎 */
     scoring_engine_feed(&data);
+
+    /* 2.5 10Hz→20Hz 高频 CSV 曲线落盘（待完成工作.txt 第六节） */
+    storage_csv_append(g_carTrain.csv_id,
+                       (uint64_t)data.last_update_ms,
+                       data.distance_cm, data.distance_cm,
+                       scoring_engine_get_rollback_distance(),
+                       data.vehicle_speed_kmh, data.engine_rpm,
+                       (data.engine_rpm < 200) ? 1 : 0);
 
     /* 3. 刷新 slope 页面 UI */
     lv_obj_t *slope = ui->screen_carTrain_slope;
@@ -186,10 +218,13 @@ static void carTrain_timer_cb(lv_timer_t *timer)
 
     /* 状态图标 */
     if (data.obd2_valid) {
-        update_status_icon(ui->screen_carTrain_slope_img_safetyBelt, true, "green");
+        /* 由 0x361 车身帧驱动：输入变化 → 图标变化（不再是写死的绿色） */
+        update_status_icon(ui->screen_carTrain_slope_img_safetyBelt,
+                           data.seatbelt == 1, "green");
         update_status_icon(ui->screen_carTrain_slope_img_parkingBrake,
                            data.handbrake == 1, "red");
-        update_status_icon(ui->screen_carTrain_slope_img_carDoor, true, "green");
+        update_status_icon(ui->screen_carTrain_slope_img_carDoor,
+                           data.door_closed == 1, "green");
     }
 }
 
@@ -234,10 +269,15 @@ void carTrain_slope_init(lv_ui *ui)
     svc_start("uwb");
     svc_start("mpu6050");
 
-    /* 3. 初始化评分引擎（使用默认配置） */
+    /* 3. 初始化评分引擎：默认配置 + 局域网下发的规则参数（创新点：规则可远程更新） */
     scoring_config_t cfg;
     scoring_engine_get_default_config(&cfg);
+    storage_init(NULL);
+    storage_load_rules(&cfg);
     scoring_engine_init(&cfg, on_score_event, on_state_change, NULL);
+
+    /* 3.5 订阅 0x362 剧本完成信号，跑完自动结束训练并落库 */
+    ipc_obd2_set_scene_done_cb(on_scene_done, NULL);
 
     /* 4. 创建 50ms 刷新定时器（先暂停，训练开始后再启动） */
     g_carTrain.timer = lv_timer_create(carTrain_timer_cb, 50, NULL);
@@ -278,9 +318,12 @@ void carTrain_start_training(void)
     scoring_engine_set_student(student_id, "坡道定点停车与起步");
     scoring_engine_start();
 
-    g_carTrain.training   = true;
-    g_carTrain.paused     = false;
+    g_carTrain.training    = true;
+    g_carTrain.paused      = false;
     g_carTrain.countdown_s = 0;
+    g_carTrain.scene_done  = 0;
+    g_carTrain.csv_id      = (int)time(NULL);
+    storage_csv_open(g_carTrain.csv_id);
 
     /* 启动 50ms 刷新定时器 */
     if (g_carTrain.timer) {
@@ -352,8 +395,15 @@ void carTrain_end_training(void)
     scoring_engine_stop(&g_carTrain.result);
     g_carTrain.result_ready = true;
 
-    printf("[carTrain] training ended, score=%d, passed=%d\n",
-           g_carTrain.result.total_score, g_carTrain.result.passed);
+    /* 落库：session + 扣分事件 + CSV 曲线（板端只写一次，不做管理） */
+    storage_csv_close(g_carTrain.csv_id);
+    char csv_path[128];
+    snprintf(csv_path, sizeof(csv_path), STORAGE_CSV_DIR "/session_%d.csv",
+             g_carTrain.csv_id);
+    int sid = storage_save_session(&g_carTrain.result, g_carTrain.scenario, csv_path);
+    printf("[carTrain] training ended, score=%d, passed=%d, session_id=%d, scenario=%d\n",
+           g_carTrain.result.total_score, g_carTrain.result.passed,
+           sid, g_carTrain.scenario);
 
     /* 跳转到评分页面 */
     ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain_score,
@@ -379,6 +429,7 @@ void carTrain_restart_training(void)
     /* 重新初始化引擎 */
     scoring_config_t cfg;
     scoring_engine_get_default_config(&cfg);
+    storage_load_rules(&cfg);       /* 重训时重新拉取规则，验证"改规则→分数变" */
     scoring_engine_init(&cfg, on_score_event, on_state_change, NULL);
 
     if (g_carTrain.timer) {

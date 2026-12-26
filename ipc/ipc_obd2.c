@@ -1,9 +1,9 @@
 /*
  * ipc_obd2.c — OBD-II IPC 实现（D-Bus 客户端）
  *
- * 通过 D-Bus 信号 Obd2DataUpdated 接收 obd2_service 广播的完整
- * OBD-II 诊断数据，缓存并回调通知上层（传感器融合/起步监测/仪表盘）。
- * 使用 ipc_base 公共客户端层实现连接、服务发现与自动重连。
+ * 解析 Obd2DataUpdated 的完整字段（字段顺序见 services/obd2_service.c 头部），
+ * 缓存并回调上层（传感器融合 / 起步监测 / 仪表盘 / 落库触发）。
+ * 同时订阅 ScenarioDone 信号，把 0x362.D2 完成事件交给主进程。
  */
 #include "ipc_obd2.h"
 #include "lvgl_dbus_protocol.h"
@@ -17,6 +17,8 @@ static Obd2_Data_t        g_data;
 static pthread_mutex_t    g_data_mutex = PTHREAD_MUTEX_INITIALIZER;
 static ipc_obd2_data_cb_t g_user_cb = NULL;
 static void              *g_user_data = NULL;
+static ipc_obd2_scene_done_cb_t g_done_cb = NULL;
+static void              *g_done_user = NULL;
 static int                g_service_connected = 0;
 
 static void ipc_obd2_dispatch(int timeout_ms);
@@ -28,7 +30,11 @@ static void parse_obd2_msg(DBusMessage *msg)
     dbus_error_init(&err);
 
     double rpm, speed, coolant, throttle, load;
-    int32_t gear, handbrake, brake, seatbelt, door, turn_left, connected;
+    int32_t gear, handbrake, brake, seatbelt, door_closed, turn_left, connected;
+    int32_t scenario, phase, scenario_done, phase_count, violation_mask, protocol;
+    uint32_t sf, ff, cf, fc, mf, to;
+    int32_t vin_valid;
+    const char *vin = "";
 
     if (!dbus_message_get_args(msg, &err,
             DBUS_TYPE_DOUBLE, &rpm,
@@ -40,9 +46,23 @@ static void parse_obd2_msg(DBusMessage *msg)
             DBUS_TYPE_INT32,  &handbrake,
             DBUS_TYPE_INT32,  &brake,
             DBUS_TYPE_INT32,  &seatbelt,
-            DBUS_TYPE_INT32,  &door,
+            DBUS_TYPE_INT32,  &door_closed,
             DBUS_TYPE_INT32,  &turn_left,
             DBUS_TYPE_INT32,  &connected,
+            DBUS_TYPE_INT32,  &scenario,
+            DBUS_TYPE_INT32,  &phase,
+            DBUS_TYPE_INT32,  &scenario_done,
+            DBUS_TYPE_INT32,  &phase_count,
+            DBUS_TYPE_INT32,  &violation_mask,
+            DBUS_TYPE_INT32,  &protocol,
+            DBUS_TYPE_UINT32, &sf,
+            DBUS_TYPE_UINT32, &ff,
+            DBUS_TYPE_UINT32, &cf,
+            DBUS_TYPE_UINT32, &fc,
+            DBUS_TYPE_UINT32, &mf,
+            DBUS_TYPE_UINT32, &to,
+            DBUS_TYPE_INT32,  &vin_valid,
+            DBUS_TYPE_STRING, &vin,
             DBUS_TYPE_INVALID)) {
         fprintf(stderr, "[ipc_obd2] get_args failed: %s\n", err.message);
         dbus_error_free(&err);
@@ -50,6 +70,7 @@ static void parse_obd2_msg(DBusMessage *msg)
     }
 
     Obd2_Data_t d;
+    memset(&d, 0, sizeof(d));
     d.rpm           = (float)rpm;
     d.speed_kmh     = (float)speed;
     d.coolant_temp  = (float)coolant;
@@ -59,9 +80,23 @@ static void parse_obd2_msg(DBusMessage *msg)
     d.handbrake     = handbrake;
     d.brake         = brake;
     d.seatbelt      = seatbelt;
-    d.door          = door;
+    d.door_closed   = door_closed;
     d.turn_left     = turn_left;
     d.connected     = connected;
+    d.scenario      = scenario;
+    d.phase         = phase;
+    d.scenario_done = scenario_done;
+    d.phase_count   = phase_count;
+    d.violation_mask= violation_mask;
+    d.protocol      = protocol;
+    d.isotp_sf      = sf;
+    d.isotp_ff      = ff;
+    d.isotp_cf      = cf;
+    d.isotp_fc      = fc;
+    d.isotp_multiframe_ok = mf;
+    d.tx_timeout    = to;
+    d.vin_valid     = vin_valid;
+    if (vin) snprintf(d.vin, sizeof(d.vin), "%s", vin);
 
     pthread_mutex_lock(&g_data_mutex);
     g_data = d;
@@ -70,10 +105,8 @@ static void parse_obd2_msg(DBusMessage *msg)
 
 static DBusHandlerResult filter_cb(DBusConnection *conn, DBusMessage *msg, void *data)
 {
-    (void)conn;
-    (void)data;
+    (void)conn; (void)data;
 
-    /* 监听服务 NameOwnerChanged 实现服务发现与重连 */
     if (dbus_message_is_signal(msg, "org.freedesktop.DBus", "NameOwnerChanged")) {
         const char *nm = NULL, *old_owner = NULL, *new_owner = NULL;
         if (dbus_message_get_args(msg, NULL,
@@ -90,19 +123,42 @@ static DBusHandlerResult filter_cb(DBusConnection *conn, DBusMessage *msg, void 
         return DBUS_HANDLER_RESULT_HANDLED;
     }
 
+    /* 剧本完成：0x362.D2 0→1 */
+    if (dbus_message_is_signal(msg, OBD2_IFACE_NAME, OBD2_SIGNAL_SCENE_DONE)) {
+        DBusError e;
+        dbus_error_init(&e);
+        int32_t s = 0, n = 0, v = 0;
+        if (dbus_message_get_args(msg, &e,
+                DBUS_TYPE_INT32, &s,
+                DBUS_TYPE_INT32, &n,
+                DBUS_TYPE_INT32, &v,
+                DBUS_TYPE_INVALID)) {
+            printf("[ipc_obd2] ScenarioDone sc=%d phases=%d mask=0x%02X\n",
+                   s, n, (unsigned)v);
+            if (g_done_cb) g_done_cb(s, n, v, g_done_user);
+        } else {
+            dbus_error_free(&e);
+        }
+        return DBUS_HANDLER_RESULT_HANDLED;
+    }
+
     if (!dbus_message_is_signal(msg, OBD2_IFACE_NAME, OBD2_SIGNAL_DATA))
         return DBUS_HANDLER_RESULT_NOT_YET_HANDLED;
 
     parse_obd2_msg(msg);
-
     if (g_user_cb) {
         pthread_mutex_lock(&g_data_mutex);
         Obd2_Data_t d = g_data;
         pthread_mutex_unlock(&g_data_mutex);
         g_user_cb(&d, g_user_data);
     }
-
     return DBUS_HANDLER_RESULT_HANDLED;
+}
+
+void ipc_obd2_set_scene_done_cb(ipc_obd2_scene_done_cb_t cb, void *user_data)
+{
+    g_done_cb   = cb;
+    g_done_user = user_data;
 }
 
 int ipc_obd2_init(const char *bus_address,
@@ -114,8 +170,11 @@ int ipc_obd2_init(const char *bus_address,
     g_conn = ipc_base_connect(bus_address);
     if (!g_conn) return -1;
 
-    const char *rule = "type='signal',interface='" OBD2_IFACE_NAME "',member='" OBD2_SIGNAL_DATA "'";
-    dbus_bus_add_match(g_conn, rule, &err);
+    const char *rule_data = "type='signal',interface='" OBD2_IFACE_NAME "',member='" OBD2_SIGNAL_DATA "'";
+    const char *rule_done = "type='signal',interface='" OBD2_IFACE_NAME "',member='" OBD2_SIGNAL_SCENE_DONE "'";
+    dbus_bus_add_match(g_conn, rule_data, &err);
+    if (dbus_error_is_set(&err)) { dbus_error_free(&err); }
+    dbus_bus_add_match(g_conn, rule_done, &err);
     if (dbus_error_is_set(&err)) {
         fprintf(stderr, "[ipc_obd2] add_match failed: %s\n", err.message);
         dbus_error_free(&err);
@@ -127,11 +186,7 @@ int ipc_obd2_init(const char *bus_address,
         g_conn = NULL;
         return -1;
     }
-
-    /* 监听 NameOwnerChanged 实现服务发现与重连 */
     ipc_base_watch_service(g_conn, OBD2_SERVICE_NAME);
-
-    /* 等待 obd2_service 上线 */
     if (ipc_base_wait_for_service(g_conn, OBD2_SERVICE_NAME, 25) == 0)
         g_service_connected = 1;
     else
@@ -139,7 +194,6 @@ int ipc_obd2_init(const char *bus_address,
 
     g_user_cb   = cb;
     g_user_data = user_data;
-
     printf("[ipc_obd2] initialized, connected to %s\n", bus_address);
     ipc_base_register_dispatch(ipc_obd2_dispatch);
     return 0;
@@ -154,15 +208,11 @@ int ipc_obd2_get_data(Obd2_Data_t *data)
     return 0;
 }
 
-int ipc_obd2_is_connected(void)
-{
-    return g_service_connected;
-}
+int ipc_obd2_is_connected(void) { return g_service_connected; }
 
 void ipc_obd2_dispatch(int timeout_ms)
 {
-    if (g_conn)
-        dbus_connection_read_write_dispatch(g_conn, timeout_ms);
+    if (g_conn) dbus_connection_read_write_dispatch(g_conn, timeout_ms);
 }
 
 void ipc_obd2_deinit(void)

@@ -36,8 +36,10 @@ static pthread_mutex_t g_init_mutex = PTHREAD_MUTEX_INITIALIZER;
 static int          g_init_done = 1;      /* 1=空闲，0=正在初始化 */
 static int          g_init_session = 0;   /* 递增，识别本次初始化会话 */
 
-/* 当前指针位置（动画目标） */
+/* 当前指针目标值 */
 static int32_t cur_rpm = 8, cur_spd = 8;
+/* 当前指针实际显示位置（由动画驱动，用于平滑连续跟随目标） */
+static int32_t disp_rpm = 8, disp_spd = 8;
 
 /* ---------- 指示灯 ---------- */
 typedef enum {
@@ -151,28 +153,30 @@ static void set_spd_value(lv_ui *ui, int32_t v) {
 /* 动画回调：转速 */
 static void anim_exec_rpm(void *var, int32_t v) {
     (void)var;
-    if (g_ui) set_rpm_value(g_ui, v);
+    if (g_ui) { set_rpm_value(g_ui, v); disp_rpm = v; }
 }
 
 /* 动画回调：车速 */
 static void anim_exec_spd(void *var, int32_t v) {
     (void)var;
-    if (g_ui) set_spd_value(g_ui, v);
+    if (g_ui) { set_spd_value(g_ui, v); disp_spd = v; }
 }
 
-/* 发起转速动画：从当前指针平滑过渡到目标值 */
+/* 发起转速动画：从当前显示位置平滑过渡到目标值 */
 static void animate_rpm_to(int32_t target) {
     lv_ui *ui = g_ui; if (!ui) return;
     target = clamp_arc(target);
     if (target == cur_rpm) return;
+    lv_anim_del(&rpm_anim, NULL);           /* 停掉上一次未完成的动画 */
     lv_anim_init(&rpm_anim);
     lv_anim_set_var(&rpm_anim, ui);
     lv_anim_set_exec_cb(&rpm_anim, anim_exec_rpm);
-    lv_anim_set_values(&rpm_anim, cur_rpm, target);
-    int32_t dist = abs(target - cur_rpm);
-    lv_anim_set_time(&rpm_anim, 50 + dist * 4);
+    lv_anim_set_values(&rpm_anim, disp_rpm, target);   /* 从当前显示位置起步 */
+    int32_t dist = abs(target - disp_rpm);
+    lv_anim_set_time(&rpm_anim, 120 + dist * 2);      /* 基础 120ms，随距离微增 */
     lv_anim_set_path_cb(&rpm_anim, lv_anim_path_ease_out);
     lv_anim_start(&rpm_anim);
+    disp_rpm = target;                       /* 若动画被打断，下一帧从此收敛 */
     cur_rpm = target;
 }
 
@@ -181,14 +185,16 @@ static void animate_spd_to(int32_t target) {
     lv_ui *ui = g_ui; if (!ui) return;
     target = clamp_arc(target);
     if (target == cur_spd) return;
+    lv_anim_del(&spd_anim, NULL);
     lv_anim_init(&spd_anim);
     lv_anim_set_var(&spd_anim, ui);
     lv_anim_set_exec_cb(&spd_anim, anim_exec_spd);
-    lv_anim_set_values(&spd_anim, cur_spd, target);
-    int32_t dist = abs(target - cur_spd);
-    lv_anim_set_time(&spd_anim, 50 + dist * 4);
+    lv_anim_set_values(&spd_anim, disp_spd, target);
+    int32_t dist = abs(target - disp_spd);
+    lv_anim_set_time(&spd_anim, 120 + dist * 2);
     lv_anim_set_path_cb(&spd_anim, lv_anim_path_ease_out);
     lv_anim_start(&spd_anim);
+    disp_spd = target;
     cur_spd = target;
 }
 
@@ -357,5 +363,6 @@ void car_dashboard_deinit(void)
 
     ind_state = 0;
     cur_rpm = cur_spd = 8;
+    disp_rpm = disp_spd = 8;
     g_ui = NULL;
 }

@@ -16,9 +16,11 @@ echo $! > /tmp/lvgl_dbus.pid
 sleep 1
 
 echo "========== 启动 LVGL 主程序 =========="
-nohup ./lvgl_demo > /tmp/lvgl_demo.log 2>&1 &
+# 用 supervisor 包住 lvgl_demo：supervisor 作为父进程常驻并 wait 回收 lvgl_demo，
+# 避免 lvgl_demo 因父进程消失变孤儿(ppid=1)而无法回收 → 不产生僵尸
+./supervisor.sh > /tmp/supervisor.log 2>&1 &
 echo $! > /tmp/lvgl_demo.pid
-echo "已启动，PID=$(cat /tmp/lvgl_demo.pid)"
+echo "已启动，Supervisor PID=$(cat /tmp/lvgl_demo.pid)"
 
 echo ""
 echo "使用 ./stop.sh 关闭所有进程"

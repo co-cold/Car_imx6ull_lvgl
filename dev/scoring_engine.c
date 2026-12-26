@@ -68,6 +68,10 @@ static struct {
     /* 事件队列 */
     score_event_t     events[MAX_EVENTS];
     int               event_count;
+    uint32_t          fired_rules;        /* 每条规则只触发一次的位图（R13 熄火例外） */
+
+    /* 转向灯沿变检测 */
+    int               last_turn_left;
 
     /* 训练计时 */
     uint64_t          train_start_ms;
@@ -95,6 +99,17 @@ static void push_event(uint32_t rule_id, const char *description,
                        int points, bool is_fatal)
 {
     pthread_mutex_lock(&g_engine.mutex);
+
+    /* 50ms 周期重复喂数据：同一规则只记一次，避免扣分被反复累加。
+       R13（熄火）按 GA 1026 允许多次计数，故例外。 */
+    if (rule_id != RULE_STALL) {
+        uint32_t bit = (1u << (rule_id - 1u));
+        if (g_engine.fired_rules & bit) {
+            pthread_mutex_unlock(&g_engine.mutex);
+            return;
+        }
+        g_engine.fired_rules |= bit;
+    }
 
     if (g_engine.event_count >= MAX_EVENTS) {
         pthread_mutex_unlock(&g_engine.mutex);
@@ -128,20 +143,20 @@ static void change_state(train_state_t new_state)
 
 /* ========== 规则判定函数 ========== */
 
-/* R01: 未系安全带 → 不合格 */
+/* R01: 未系安全带 → 不合格（0x361.D0 → Fusion_Data_t.seatbelt） */
 static void check_R01(const Fusion_Data_t *data)
 {
-    /* seatbelt 数据通过 OBD2 获取，目前 Fusion_Data_t 中没有直接的 seatbelt 字段，
-       需要从 OBD2 扩展。这里用 handbrake 占位，实际需添加 seatbelt 字段到 sensor_fusion。 */
-    /* TODO: 等 Fusion_Data_t 增加 seatbelt 字段后启用 */
-    (void)data;
+    if (!data->obd2_valid) return;
+    if (data->seatbelt == 0)
+        push_event(RULE_SEATBELT, "未系安全带", 0, true);
 }
 
-/* R02: 未关车门 → 不合格 */
+/* R02: 未关车门 → 不合格（0x361.D1，1=关好，与 STM32 统一） */
 static void check_R02(const Fusion_Data_t *data)
 {
-    /* TODO: 等 Fusion_Data_t 增加 door_closed 字段后启用 */
-    (void)data;
+    if (!data->obd2_valid) return;
+    if (data->door_closed == 0)
+        push_event(RULE_DOOR, "车门未关闭", 0, true);
 }
 
 /* R03: 前保险杠超出 >50cm → 不合格 */
@@ -206,12 +221,14 @@ static void check_R07(void)
 }
 
 /* R08: 后溜 ≤30cm → 扣10分 */
-static void check_R08(void)
+static void check_R08(const Fusion_Data_t *data)
 {
     if (g_engine.rollback_r08_fired) return;
-    if (g_engine.rollback_cm > 0
-        && g_engine.rollback_cm <= g_engine.cfg.rollback_warn_cm * 3
-        && !g_engine.rollback_r07_fired) {
+    if (g_engine.rollback_cm <= 0 || g_engine.rollback_r07_fired) return;
+    /* 等后溜结束（车速回正）再用累计值出分，避免描述成「后溜 1 cm」 */
+    float speed = data->obd2_valid ? data->vehicle_speed_kmh : data->speed_fused_kmh;
+    if (speed < -0.5f) return;
+    if (g_engine.rollback_cm <= g_engine.cfg.rollback_warn_cm * 3) {
         char desc[64];
         snprintf(desc, sizeof(desc), "后溜 %.0f cm", g_engine.rollback_cm);
         push_event(RULE_ROLLBACK_SHORT, desc, 10, false);
@@ -238,16 +255,20 @@ static void check_R09(void)
 static void check_R10(const Fusion_Data_t *data)
 {
     if (!data->obd2_valid) return;
-    if (g_engine.state == TRAIN_STOP && data->handbrake == 0) {
+    /* 仅静止时判定：STOP 窗口内一旦开始起步，就不再判「停车未拉手刹」 */
+    float speed = data->vehicle_speed_kmh;
+    if (g_engine.state == TRAIN_STOP && fabsf(speed) < 0.3f
+        && data->handbrake == 0) {
         push_event(RULE_HANDBRAKE, "停车未拉手刹", 10, false);
     }
 }
 
-/* R11: 起步未开左转向灯 → 扣10分 */
+/* R11: 起步未开左转向灯 → 扣10分（0x361.D2 → Fusion_Data_t.turn_left） */
 static void check_R11(const Fusion_Data_t *data)
 {
-    /* TODO: 等 Fusion_Data_t 增加 left_turn_signal 字段后启用 */
-    (void)data;
+    if (!data->obd2_valid) return;
+    if (g_engine.state == TRAIN_START && data->turn_left == 0)
+        push_event(RULE_TURN_SIGNAL, "起步未开左转向灯", 10, false);
 }
 
 /* R12: 转向灯 <3秒 → 扣10分 */
@@ -291,8 +312,11 @@ static void check_R14(const Fusion_Data_t *data)
 static void check_R15(const Fusion_Data_t *data)
 {
     if (!data->obd2_valid) return;
-    /* 模拟器编码：0=P 1=R 2=N 3=1挡 4=D；停车应挂 N(2) 或 P(0) */
-    if (g_engine.state == TRAIN_STOP && data->gear != 0 && data->gear != 2) {
+    /* 模拟器编码：0=P 1=R 2=N 3=1挡 4=D；停车应挂 N(2) 或 P(0)。
+       同样只在静止时判定，避免起步瞬间误判。 */
+    float speed = data->vehicle_speed_kmh;
+    if (g_engine.state == TRAIN_STOP && fabsf(speed) < 0.3f
+        && data->gear != 0 && data->gear != 2) {
         push_event(RULE_GEAR_NEUTRAL, "停车未挂空挡", 10, false);
     }
 }
@@ -420,7 +444,7 @@ static void check_all_rules(const Fusion_Data_t *data)
 
     /* R07-R08: 后溜判定 */
     check_R07();
-    check_R08();
+    check_R08(data);
 
     /* R09: 起步超时 */
     check_R09();
@@ -459,7 +483,15 @@ int scoring_engine_init(const scoring_config_t *cfg,
                          void *user_data)
 {
     memset(&g_engine, 0, sizeof(g_engine));
-    pthread_mutex_init(&g_engine.mutex, NULL);
+    /* feed() 持锁调用 check_all_rules() → push_event() 会再次加同一把锁，
+       必须用递归锁，否则 50ms 周期喂数据第一次触发规则就自死锁。 */
+    {
+        pthread_mutexattr_t attr;
+        pthread_mutexattr_init(&attr);
+        pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+        pthread_mutex_init(&g_engine.mutex, &attr);
+        pthread_mutexattr_destroy(&attr);
+    }
 
     if (cfg) {
         memcpy(&g_engine.cfg, cfg, sizeof(scoring_config_t));
@@ -500,6 +532,8 @@ int scoring_engine_start(void)
 
     /* 重置所有运行时状态 */
     g_engine.event_count            = 0;
+    g_engine.fired_rules            = 0;
+    g_engine.last_turn_left         = 0;
     g_engine.rollback_cm            = 0;
     g_engine.rollback_r07_fired     = false;
     g_engine.rollback_r08_fired     = false;
@@ -528,6 +562,13 @@ void scoring_engine_feed(const Fusion_Data_t *data)
 
     /* 保存数据副本 */
     memcpy(&g_engine.last_data, data, sizeof(Fusion_Data_t));
+
+    /* 0. 左转向灯上升沿：记录开灯时刻，供 R12「转向灯不足 3 秒」判定 */
+    if (data->obd2_valid) {
+        if (data->turn_left && !g_engine.last_turn_left)
+            g_engine.turn_signal_start_ms = get_time_ms();
+        g_engine.last_turn_left = data->turn_left;
+    }
 
     /* 1. 后溜积分 */
     integrate_rollback(data);

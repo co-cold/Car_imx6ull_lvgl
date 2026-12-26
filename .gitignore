@@ -19,3 +19,11 @@ lvgl_stress_test*
 # Static libraries (编译生成的静态库)
 *.a
 *.so
+
+# 演示生成产物（帧序列/面板图/视频）与运行缓存
+__pycache__/
+*.pyc
+.trae/
+vision_demo/out/
+tests/replay_A.csv
+tests/replay_B.csv

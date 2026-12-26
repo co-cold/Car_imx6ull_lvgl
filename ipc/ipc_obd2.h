@@ -4,27 +4,26 @@
 /*
  * ipc_obd2.h — OBD-II IPC 通信接口（D-Bus 客户端）
  *
- * 功能：通过 D-Bus 从 obd2_service 订阅完整 OBD-II 诊断数据
- *       （Obd2_Data_t：转速/车速/冷却液温度/节气门/负荷/挡位/驻车制动），
- *       供主进程传感器融合、起步监测、仪表盘显示使用。
+ * 订阅 obd2_service 的 Obd2DataUpdated（含 ISO-TP 统计与 0x362 场景字段），
+ * 并在 ScenarioDone 信号到达时回调，供主进程结束训练、评分并落库。
  */
 
 #include <pthread.h>
 #include <dbus/dbus.h>
-
 #include "obd2_drv.h"
 
 typedef void (*ipc_obd2_data_cb_t)(const Obd2_Data_t *data, void *user_data);
+/* 剧本单次跑完回调：scenario / phase_count / violation_mask */
+typedef void (*ipc_obd2_scene_done_cb_t)(int scenario, int phase_count,
+                                        int violation_mask, void *user_data);
 
-/* 初始化并订阅 obd2_service（等待服务上线，必要时自动重连） */
 int  ipc_obd2_init(const char *bus_address,
                    ipc_obd2_data_cb_t cb, void *user_data);
-
-/* 获取最新 OBD-II 诊断数据（线程安全） */
 int  ipc_obd2_get_data(Obd2_Data_t *data);
-
-/* 查询 OBD-II 服务是否已连接 */
 int  ipc_obd2_is_connected(void);
+
+/* 注册"剧本完成"回调（可在 init 之前或之后调用） */
+void ipc_obd2_set_scene_done_cb(ipc_obd2_scene_done_cb_t cb, void *user_data);
 
 void ipc_obd2_deinit(void);
 

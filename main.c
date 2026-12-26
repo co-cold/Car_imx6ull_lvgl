@@ -63,20 +63,14 @@ static void term_handler(int sig)
     g_running = 0;
 }
 
-/* 统一回收本进程的所有（非 service_manager 管理的）已退出子进程 */
-static void reap_child(int sig)
-{
-    (void)sig;
-    while (waitpid(-1, NULL, WNOHANG) > 0);
-}
-
 int main(int argc, char *argv[])
 {
     lvgl_init();
 
     mem_trace_init();
 
-    signal(SIGCHLD, reap_child);
+    /* SIGCHLD 交由 service_manager 统一处理（svc_register 内安装 handler），
+       由 reap_children() 严谨记录回收，避免与 svc_shutdown_all 的 waitpid 冲突。 */
 
     /* SIGTERM/SIGINT 优雅退出：先让 service_manager 回收全部服务，不留僵尸 */
     signal(SIGTERM, term_handler);

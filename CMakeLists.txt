@@ -131,7 +131,28 @@ set(FUSION_SOURCES
     "${PROJECT_SOURCE_DIR}/dev/sensor_fusion.c"
     "${PROJECT_SOURCE_DIR}/dev/reverse_training.c"
     "${PROJECT_SOURCE_DIR}/dev/scoring_engine.c"
+    "${PROJECT_SOURCE_DIR}/dev/storage_mgr.c"
 )
+
+################## SQLite 支持（成绩落库 / 规则下发） ###################
+# 交叉工具链的 buildroot sysroot 里已有 libsqlite3；找不到时 storage_mgr 自动降级为 JSONL
+set(SQLITE3_SYSROOT "/home/coco/linux/100ask_imx6ull-sdk/ToolChain/arm-buildroot-linux-gnueabihf_sdk-buildroot/arm-buildroot-linux-gnueabihf/sysroot" CACHE PATH "buildroot sysroot containing sqlite3")
+if(EXISTS "${SQLITE3_SYSROOT}/usr/include/sqlite3.h"
+   AND EXISTS "${SQLITE3_SYSROOT}/usr/lib/libsqlite3.so")
+    include_directories("${SQLITE3_SYSROOT}/usr/include")
+    add_definitions(-DSTORAGE_USE_SQLITE3)
+    # 用绝对路径链接：不能用 link_directories 指向 buildroot sysroot 的 usr/lib，
+    # 那里的 libc.so 是 ld script（GROUP(/lib/libc.so.6 ...)），会劫持全工程的 libc 链接。
+    set(SQLITE3_LIB "${SQLITE3_SYSROOT}/usr/lib/libsqlite3.so")
+    # 该库由 buildroot(glibc 2.29+) 编译，宿主 linaro 工具链 libc 版本较旧，
+    # 链接期会报 fcntl64@GLIBC_2.28 / log@GLIBC_2.29 未定义；
+    # 这些符号由目标板根文件系统提供，链接期允许共享库内部未定义即可。
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--allow-shlib-undefined")
+    message(STATUS "SQLite3 enabled: ${SQLITE3_LIB}")
+else()
+    set(SQLITE3_LIB "")
+    message(STATUS "SQLite3 not found, storage_mgr falls back to JSONL")
+endif()
 
 # 音频混音器（独立模块）
 set(AUDIO_MIXER_SOURCES "${PROJECT_SOURCE_DIR}/dev/audio/alsa_mixer.c")
@@ -175,6 +196,7 @@ target_link_libraries(lvgl_demo
                         multimedia
                         dbus-1             # D-Bus 进程间通信
                         rt                 # 共享内存（shm_open）
+                        ${SQLITE3_LIB}     # SQLite 成绩落库（缺失时为空）
                      )
 
 ################## OBD-II 服务进程 ###################
@@ -187,6 +209,14 @@ target_link_libraries(obd2_service PRIVATE
     pthread
     dbus-1
 )
+
+################## 板端只读成绩查询（imx6ull 只查询，不做管理） ###################
+add_executable(score_query
+    tools/score_query.c
+    dev/storage_mgr.c
+    dev/scoring_engine.c
+)
+target_link_libraries(score_query PRIVATE pthread ${SQLITE3_LIB})
 
 ################## Camera 服务进程 ###################
 add_executable(camera_service

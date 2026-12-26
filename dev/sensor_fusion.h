@@ -49,8 +49,15 @@ typedef struct {
     float    vehicle_speed_kmh;            // OBD 车速（km/h）
     float    engine_rpm;                   // 发动机转速（RPM）
     float    throttle_pct;                 // 节气门位置（%）
-    int      gear;                         // 挡位 (0=空挡, 1~6, -1=R)
+    int      gear;                         // 挡位 (0=P 1=R 2=N 3=1挡 4=D，与 STM32 一致)
     int      handbrake;                    // 驻车制动 (0=未拉, 1=拉起)
+    int      brake;                        // 刹车踏板 (0=松开, 1=踩下)
+    int      seatbelt;                     // 安全带 (0=未系, 1=系上)
+    int      door_closed;                  // 车门 (0=开, 1=关好) <-- 与 STM32 统一
+    int      turn_left;                    // 左转向灯 (0=关, 1=开)
+    int      scenario;                     // 0x362.D0 场景号
+    int      scenario_done;                // 0x362.D2 剧本完成标志
+    int      violation_mask;               // 0x362.D4 违规位图
 
     /* —— 碰撞风险 —— */
     bool     collision_risk;               // true = 有碰撞风险

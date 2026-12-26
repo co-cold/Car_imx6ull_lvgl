@@ -172,6 +172,13 @@ static void on_obd2_data(const Obd2_Data_t *obd2, void *user_data)
     g_fusion.data.throttle_pct      = obd2->throttle_pct;
     g_fusion.data.gear              = obd2->gear;
     g_fusion.data.handbrake         = obd2->handbrake;
+    g_fusion.data.brake             = obd2->brake;
+    g_fusion.data.seatbelt          = obd2->seatbelt;
+    g_fusion.data.door_closed       = obd2->door_closed;
+    g_fusion.data.turn_left         = obd2->turn_left;
+    g_fusion.data.scenario          = obd2->scenario;
+    g_fusion.data.scenario_done     = obd2->scenario_done;
+    g_fusion.data.violation_mask    = obd2->violation_mask;
 
     g_fusion.data.last_update_ms = get_time_ms();
     pthread_mutex_unlock(&g_fusion.mutex);

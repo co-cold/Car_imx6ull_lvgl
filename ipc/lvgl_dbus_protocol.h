@@ -90,6 +90,8 @@
 #define OBD2_IFACE_NAME   "com.lvgl.demo.OBD2"
 
 #define OBD2_SIGNAL_DATA     "Obd2DataUpdated"   /* 广播完整 Obd2_Data_t 诊断数据 */
-#define OBD2_METHOD_GET_STATE "GetState"         /* 查询驱动状态/错误计数 */
+#define OBD2_SIGNAL_SCENE_DONE "ScenarioDone"    /* 0x362.D2 由 0→1 时发：剧本跑完，触发落库 */
+#define OBD2_METHOD_GET_STATE    "GetState"      /* 查询驱动状态/错误计数 */
+#define OBD2_METHOD_GET_PROTOCOL "GetProtocol"   /* 查询 ISO15765-4 探测结果与 ISO-TP 统计 */
 
 #endif /* LVGL_DBUS_PROTOCOL_H */
