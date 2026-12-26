@@ -16,6 +16,7 @@
 #include "dev/scoring_engine.h"
 #include "dev/storage_mgr.h"
 #include "ipc/ipc_obd2.h"
+#include "ipc/lvgl_dbus_protocol.h"
 #include "services/service_manager.h"
 
 #include <math.h>
@@ -254,7 +255,7 @@ void carTrain_slope_init(lv_ui *ui)
     g_carTrain.ui = ui;
 
     /* 1. 初始化传感器融合（连接 D-Bus） */
-    int ret = sensor_fusion_init(NULL);
+    int ret = sensor_fusion_init(PROTO_BUS_ADDRESS);
     if (ret != 0) {
         printf("[carTrain] sensor_fusion_init failed: %d\n", ret);
     }
