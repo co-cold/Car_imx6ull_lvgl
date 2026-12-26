@@ -112,6 +112,11 @@ static bool ui_load_student(void);
 static void student_popup_show(void);
 static void header_num_cb(lv_event_t *e);
 
+/* 学员查询页（独立页面：左侧学员列表 + 右侧历次训练记录），由登录页入口进入 */
+static void query_page_open(void);
+static lv_obj_t *s_query_scr = NULL;
+static bool      s_query_scr_del = false;
+
 /* 摄像头 canvas 占位缓冲（176x144 RGB565），camera_ui_init 会替换为真实帧缓冲 */
 static lv_color_t g_cam_dummy[176 * 144];
 
@@ -649,6 +654,12 @@ static void login_onekey_cb(lv_event_t *e)
     login_go_subject();
 }
 
+static void login_query_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    query_page_open();
+}
+
 static void login_back_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
@@ -762,7 +773,243 @@ void setup_scr_screen_carTrain_login(lv_ui *ui)
     lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(back, login_back_cb, LV_EVENT_CLICKED, ui);
 
+    /* 学员档案 / 训练记录查询入口（无需登录也可查看） */
+    lv_obj_t *qbtn = mk_btn(scr, "学员档案 · 训练记录查询", 484, 432, 200, 34,
+                            C_CARD2, ui_cn_font_n(14));
+    lv_obj_add_event_cb(qbtn, login_query_cb, LV_EVENT_CLICKED, ui);
+
     login_update_input(ui);
+    anim_play_in();
+}
+
+/* ================= 学员查询页（独立页：学员列表 + 历次训练记录） ================= */
+
+#define QUERY_MAX_STU  24
+#define QUERY_MAX_REC  40
+
+static lv_obj_t *s_q_list = NULL;       /* 左侧：学员列表容器 */
+static lv_obj_t *s_q_recs = NULL;       /* 右侧：训练记录容器 */
+static lv_obj_t *s_q_info = NULL;       /* 右侧：所选学员摘要 */
+static lv_obj_t *s_q_sum  = NULL;       /* 右侧：记录统计行 */
+static lv_obj_t *s_q_badge = NULL;      /* 页眉：共 N 人 */
+static lv_obj_t *s_q_rows[QUERY_MAX_STU];
+static storage_student_t s_q_stu[QUERY_MAX_STU];
+static int s_q_stu_n = 0;
+static int s_q_sel = -1;
+
+static void query_page_open(void)
+{
+    ui_load_scr_animation(&guider_ui, &s_query_scr, true,
+                          &guider_ui.screen_carTrain_login_del,
+                          setup_scr_screen_carTrain_query,
+                          LV_SCR_LOAD_ANIM_MOVE_LEFT, 200, 0, false, true);
+}
+
+static const char *q_nn(const char *s)
+{
+    return (s && s[0]) ? s : "--";
+}
+
+/* 列表行：可点击的卡片式条目 */
+static lv_obj_t *q_row_new(lv_obj_t *cont, int w, int h)
+{
+    lv_obj_t *r = lv_obj_create(cont);
+    lv_obj_set_size(r, w, h);
+    lv_obj_set_style_bg_color(r, C_CARD, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(r, 255, LV_PART_MAIN);
+    lv_obj_set_style_border_color(r, C_BORDER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(r, 1, LV_PART_MAIN);
+    lv_obj_set_style_radius(r, 8, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(r, 0, LV_PART_MAIN);
+    lv_obj_set_style_shadow_width(r, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(r, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    return r;
+}
+
+static void query_style_rows(void)
+{
+    for (int i = 0; i < s_q_stu_n && i < QUERY_MAX_STU; i++) {
+        lv_obj_t *r = s_q_rows[i];
+        if (!r || !lv_obj_is_valid(r)) continue;
+        bool sel = (i == s_q_sel);
+        lv_obj_set_style_bg_color(r, sel ? C_CARD2 : C_CARD, LV_PART_MAIN);
+        lv_obj_set_style_border_color(r, sel ? C_PRIMARY : C_BORDER, LV_PART_MAIN);
+        lv_obj_set_style_border_width(r, sel ? 2 : 1, LV_PART_MAIN);
+    }
+}
+
+/* 右侧：显示某位学员的档案摘要 + 历次训练记录（最新在前） */
+static void query_show_student(int idx)
+{
+    if (!s_q_recs || idx < 0 || idx >= s_q_stu_n) return;
+    const storage_student_t *s = &s_q_stu[idx];
+    char buf[192];
+    snprintf(buf, sizeof(buf), "%s · %s · %s · %s · 教练 %s\n当前科目 %s · 报名 %s · 手机 %s",
+             q_nn(s->name), q_nn(s->id), q_nn(s->license_type), q_nn(s->status),
+             q_nn(s->coach), q_nn(s->subject_stage), q_nn(s->enroll_date), q_nn(s->phone));
+    lv_label_set_text(s_q_info, buf);
+
+    lv_obj_clean(s_q_recs);
+    storage_session_t recs[QUERY_MAX_REC];
+    int n = storage_list_student_sessions(s->id, recs, QUERY_MAX_REC);
+    int passed = 0;
+    for (int i = 0; i < n; i++) if (recs[i].passed) passed++;
+    if (n > 0) {
+        snprintf(buf, sizeof(buf), "共 %d 次训练 · 合格 %d 次 · 合格率 %.0f%% · 最近 %s",
+                 n, passed, passed * 100.0f / n, q_nn(recs[0].end_time));
+    } else {
+        snprintf(buf, sizeof(buf), "暂无训练记录");
+    }
+    lv_label_set_text(s_q_sum, buf);
+
+    if (n <= 0) {
+        mk_label(s_q_recs, "该学员还没有训练记录\n完成一次坡道训练并保存成绩后会自动出现在这里",
+                 F_CN16, C_MUTED, 0, 70, 470, LV_TEXT_ALIGN_CENTER);
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        const storage_session_t *r = &recs[i];
+        lv_obj_t *row = q_row_new(s_q_recs, 470, 62);
+        char sc[12];
+        snprintf(sc, sizeof(sc), "%d", r->total_score);
+        mk_label(row, sc, F_NUM25, r->passed ? C_OK : C_FATAL, 8, 4, 64, LV_TEXT_ALIGN_CENTER);
+        mk_label(row, r->passed ? "合格" : "不合格", F_CN12, r->passed ? C_OK : C_FATAL,
+                 6, 38, 68, LV_TEXT_ALIGN_CENTER);
+        snprintf(buf, sizeof(buf), "#%d · %s · %s", r->id, q_nn(r->subject),
+                 r->scenario == 2 ? "B_VIOL 违规场景" : "A_PASS 标准场景");
+        mk_label(row, buf, F_CN14, C_TEXT, 84, 8, 286, LV_TEXT_ALIGN_LEFT);
+        snprintf(buf, sizeof(buf), "%s · 用时 %ds · 扣 %d 分（%d 项）",
+                 q_nn(r->end_time), r->duration_s, r->total_deduction, r->deduction_count);
+        lv_obj_t *l2 = mk_label(row, buf, F_CN12, C_MUTED, 84, 34, 286, LV_TEXT_ALIGN_LEFT);
+        lv_label_set_long_mode(l2, LV_LABEL_LONG_DOT);
+        if (r->fatal_count > 0) {
+            snprintf(buf, sizeof(buf), "致命 %d 项", r->fatal_count);
+            mk_label(row, buf, F_CN12, C_FATAL, 374, 22, 86, LV_TEXT_ALIGN_RIGHT);
+        } else {
+            mk_label(row, "无致命项", F_CN12, C_DIM, 374, 22, 86, LV_TEXT_ALIGN_RIGHT);
+        }
+    }
+}
+
+static void query_student_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (idx < 0 || idx >= s_q_stu_n) return;
+    s_q_sel = idx;
+    query_style_rows();
+    query_show_student(idx);
+}
+
+static void query_reload(void)
+{
+    if (!s_q_list) return;
+    lv_obj_clean(s_q_list);
+    for (int i = 0; i < QUERY_MAX_STU; i++) s_q_rows[i] = NULL;
+    s_q_stu_n = 0;
+    if (storage_init(NULL) == 0) s_q_stu_n = storage_list_students(s_q_stu, QUERY_MAX_STU);
+
+    char buf[96];
+    if (s_q_badge) {
+        snprintf(buf, sizeof(buf), "共 %d 人", s_q_stu_n);
+        lv_label_set_text(s_q_badge, buf);
+    }
+    if (s_q_stu_n <= 0) {
+        mk_label(s_q_list, "暂无学员档案\n请先在局域网管理页建档，\n或在登录页点「一键体验」",
+                 F_CN14, C_MUTED, 4, 46, 200, LV_TEXT_ALIGN_CENTER);
+        if (s_q_info) lv_label_set_text(s_q_info, "暂无学员档案");
+        if (s_q_sum)  lv_label_set_text(s_q_sum, "");
+        if (s_q_recs) lv_obj_clean(s_q_recs);
+        return;
+    }
+    for (int i = 0; i < s_q_stu_n; i++) {
+        storage_student_t *s = &s_q_stu[i];
+        lv_obj_t *row = q_row_new(s_q_list, 212, 56);
+        mk_label(row, q_nn(s->name), F_CN16, C_TEXT, 10, 5, 124, LV_TEXT_ALIGN_LEFT);
+        mk_label(row, q_nn(s->id), F_CN12, C_MUTED, 126, 10, 76, LV_TEXT_ALIGN_RIGHT);
+        snprintf(buf, sizeof(buf), "%s · %s · %s", q_nn(s->license_type),
+                 q_nn(s->status), q_nn(s->coach));
+        lv_obj_t *l2 = mk_label(row, buf, F_CN12, C_PRIMARY, 10, 30, 192, LV_TEXT_ALIGN_LEFT);
+        lv_label_set_long_mode(l2, LV_LABEL_LONG_DOT);
+        lv_obj_add_event_cb(row, query_student_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        s_q_rows[i] = row;
+    }
+    if (s_q_sel < 0 || s_q_sel >= s_q_stu_n) s_q_sel = 0;
+    query_style_rows();
+    query_show_student(s_q_sel);
+}
+
+static void query_refresh_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    query_reload();
+}
+
+static void query_back_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain_login,
+                          true,
+                          &s_query_scr_del,
+                          setup_scr_screen_carTrain_login,
+                          LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 0, false, true);
+}
+
+void setup_scr_screen_carTrain_query(lv_ui *ui)
+{
+    lv_obj_t *scr = mk_screen(ui, &s_query_scr, &s_query_scr_del);
+    s_q_list = s_q_recs = s_q_info = s_q_sum = s_q_badge = NULL;
+    s_q_sel = -1;
+
+    lv_obj_t *badge = NULL;
+    lv_obj_t *hnum = mk_header(scr, "学员查询 · 档案与训练记录", "共 0 人", NULL, &badge);
+    header_set_num(hnum);
+    if (!login_buf[0]) lv_label_set_text(hnum, " 学员档案查询 ");
+    s_q_badge = badge;
+
+    /* —— 左卡：学员列表 —— */
+    lv_obj_t *left = mk_card(scr, 20, 54, 244, 344);
+    mk_label(left, "学员档案", F_CN16, C_PRIMARY, 10, 8, 110, LV_TEXT_ALIGN_LEFT);
+    mk_label(left, "点选查看训练记录", F_CN12, C_DIM, 92, 12, 126, LV_TEXT_ALIGN_RIGHT);
+    s_q_list = lv_obj_create(left);
+    lv_obj_set_pos(s_q_list, 0, 38);
+    lv_obj_set_size(s_q_list, 226, 294);
+    lv_obj_set_style_bg_opa(s_q_list, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_q_list, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_q_list, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(s_q_list, 6, LV_PART_MAIN);
+    lv_obj_set_flex_flow(s_q_list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollbar_mode(s_q_list, LV_SCROLLBAR_MODE_AUTO);
+    anim_reg(left);
+
+    /* —— 右卡：档案摘要 + 历次训练记录 —— */
+    lv_obj_t *right = mk_card(scr, 276, 54, 504, 344);
+    s_q_info = mk_label(right, "--", F_CN14, C_TEXT, 10, 6, 470, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_style_text_line_space(s_q_info, 4, LV_PART_MAIN);
+    s_q_sum = mk_label(right, "", F_CN12, C_PRIMARY, 10, 62, 470, LV_TEXT_ALIGN_LEFT);
+    s_q_recs = lv_obj_create(right);
+    lv_obj_set_pos(s_q_recs, 0, 86);
+    lv_obj_set_size(s_q_recs, 486, 246);
+    lv_obj_set_style_bg_opa(s_q_recs, 0, LV_PART_MAIN);
+    lv_obj_set_style_border_width(s_q_recs, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(s_q_recs, 4, LV_PART_MAIN);
+    lv_obj_set_style_pad_row(s_q_recs, 6, LV_PART_MAIN);
+    lv_obj_set_flex_flow(s_q_recs, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollbar_mode(s_q_recs, LV_SCROLLBAR_MODE_AUTO);
+    anim_reg(right);
+
+    /* —— 底部操作 —— */
+    lv_obj_t *back = mk_btn(scr, "返回登录", 20, 404, 120, 42, C_DISABLED, ui_cn_font_n(16));
+    lv_obj_add_event_cb(back, query_back_cb, LV_EVENT_CLICKED, ui);
+    lv_obj_t *ref = mk_btn(scr, "刷新", 152, 404, 96, 42, C_BLUE, ui_cn_font_n(16));
+    lv_obj_add_event_cb(ref, query_refresh_cb, LV_EVENT_CLICKED, ui);
+    mk_label(scr, "训练记录按最新在前排列 · 可上下滑动查看全部", F_CN12, C_DIM,
+             270, 418, 510, LV_TEXT_ALIGN_RIGHT);
+    anim_reg(back);
+    anim_reg(ref);
+
+    query_reload();
     anim_play_in();
 }
 

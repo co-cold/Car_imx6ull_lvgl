@@ -20,6 +20,8 @@ void setup_scr_screen_carTrain_login(lv_ui *ui);
 void setup_scr_screen_carTrain_subject(lv_ui *ui);
 void setup_scr_screen_carTrain_slope(lv_ui *ui);
 void setup_scr_screen_carTrain_score(lv_ui *ui);
+/* 学员查询页（独立页：左侧学员档案列表 + 右侧历次训练记录），由登录页入口进入 */
+void setup_scr_screen_carTrain_query(lv_ui *ui);
 
 /* 供 custom_carTrain.c 调用的 UI 状态刷新接口 */
 void carTrain_ui_set_buttons(int mode);      /* 0=待机 1=训练中 2=暂停 3=已结束 */

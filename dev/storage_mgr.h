@@ -73,6 +73,12 @@ int  storage_student_find(const char *student_id, storage_student_t *out);
 int  storage_student_ensure(const char *student_id, const char *name,
                             const char *license_type, const char *coach);
 
+/* 学员列表（按编号升序取最多 max 条），返回条数；用于板端学员查询页 */
+int  storage_list_students(storage_student_t *out, int max);
+
+/* 指定学员的历次训练记录（最新在前，最多 max 条），返回条数 */
+int  storage_list_student_sessions(const char *student_id, storage_session_t *out, int max);
+
 /* 供查询工具（score_query）复用同一 SQLite 连接；未启用 SQLite 返回 NULL */
 void *storage_sqlite_handle(void);
 

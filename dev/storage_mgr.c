@@ -238,6 +238,40 @@ int storage_student_ensure(const char *student_id, const char *name,
 #endif
 }
 
+int storage_list_students(storage_student_t *out, int max)
+{
+    if (!out || max <= 0) return 0;
+    int n = 0;
+#ifdef STORAGE_USE_SQLITE3
+    if (!g_db) return 0;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(g_db,
+        "SELECT id,name,gender,phone,license_type,coach,enroll_date,subject_stage,"
+        "status,remark,created_at FROM students ORDER BY id LIMIT ?",
+        -1, &st, NULL) != SQLITE_OK) return 0;
+    sqlite3_bind_int(st, 1, max);
+    while (sqlite3_step(st) == SQLITE_ROW && n < max) {
+        storage_student_t *s = &out[n++];
+        memset(s, 0, sizeof(*s));
+        col_copy(st, 0, s->id, sizeof(s->id));
+        col_copy(st, 1, s->name, sizeof(s->name));
+        col_copy(st, 2, s->gender, sizeof(s->gender));
+        col_copy(st, 3, s->phone, sizeof(s->phone));
+        col_copy(st, 4, s->license_type, sizeof(s->license_type));
+        col_copy(st, 5, s->coach, sizeof(s->coach));
+        col_copy(st, 6, s->enroll_date, sizeof(s->enroll_date));
+        col_copy(st, 7, s->subject_stage, sizeof(s->subject_stage));
+        col_copy(st, 8, s->status, sizeof(s->status));
+        col_copy(st, 9, s->remark, sizeof(s->remark));
+        col_copy(st, 10, s->created_at, sizeof(s->created_at));
+    }
+    sqlite3_finalize(st);
+#else
+    (void)out; (void)max;
+#endif
+    return n;
+}
+
 int storage_student_auth(const char *student_id, const char *name)
 {
     if (!student_id || !*student_id) return -1;
@@ -438,6 +472,47 @@ int storage_list_sessions(storage_session_t *out, int max)
         s->synced = 0;
     }
     fclose(f);
+#endif
+    return n;
+}
+
+int storage_list_student_sessions(const char *student_id, storage_session_t *out, int max)
+{
+    if (!out || max <= 0 || !student_id || !*student_id) return 0;
+    int n = 0;
+#ifdef STORAGE_USE_SQLITE3
+    if (!g_db) return 0;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(g_db,
+        "SELECT id,student_id,subject,end_time,duration_s,scenario,total_score,"
+        "total_deduction,deduction_count,fatal_count,passed,csv_path,synced"
+        " FROM sessions WHERE student_id=? ORDER BY id DESC LIMIT ?",
+        -1, &st, NULL) != SQLITE_OK) return 0;
+    sqlite3_bind_text(st, 1, student_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 2, max);
+    while (sqlite3_step(st) == SQLITE_ROW && n < max) {
+        storage_session_t *s = &out[n++];
+        memset(s, 0, sizeof(*s));
+        s->id = sqlite3_column_int(st, 0);
+        snprintf(s->student_id, sizeof(s->student_id), "%s", (const char *)sqlite3_column_text(st, 1));
+        snprintf(s->subject, sizeof(s->subject), "%s", (const char *)sqlite3_column_text(st, 2));
+        snprintf(s->end_time, sizeof(s->end_time), "%s", (const char *)sqlite3_column_text(st, 3));
+        s->duration_s = sqlite3_column_int(st, 4);
+        s->scenario = sqlite3_column_int(st, 5);
+        s->total_score = sqlite3_column_int(st, 6);
+        s->total_deduction = sqlite3_column_int(st, 7);
+        s->deduction_count = sqlite3_column_int(st, 8);
+        s->fatal_count = sqlite3_column_int(st, 9);
+        s->passed = sqlite3_column_int(st, 10);
+        snprintf(s->csv_path, sizeof(s->csv_path), "%s", (const char *)sqlite3_column_text(st, 11));
+        s->synced = sqlite3_column_int(st, 12);
+    }
+    sqlite3_finalize(st);
+#else
+    storage_session_t all[128];
+    int total = storage_list_sessions(all, 128);
+    for (int i = 0; i < total && n < max; i++)
+        if (strcmp(all[i].student_id, student_id) == 0) out[n++] = all[i];
 #endif
     return n;
 }
