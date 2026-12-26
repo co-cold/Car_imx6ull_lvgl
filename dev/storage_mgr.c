@@ -314,10 +314,19 @@ int storage_save_session(const score_result_t *result, int scenario,
                          const char *csv_path)
 {
     if (!result) return -1;
-    char ts[32], csv[128];
+    char ts[32], ts_start[32], csv[128];
     int sid;
 
-    now_str(ts, sizeof(ts));
+    /* 结束时间=当前时间；开始时间=结束时间-训练用时，避免两者写成同一时刻 */
+    {
+        time_t t_end = time(NULL);
+        time_t t_start = t_end - (time_t)result->elapsed_time_s;
+        struct tm tmv;
+        localtime_r(&t_end, &tmv);
+        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
+        localtime_r(&t_start, &tmv);
+        strftime(ts_start, sizeof(ts_start), "%Y-%m-%d %H:%M:%S", &tmv);
+    }
     snprintf(csv, sizeof(csv), "%s", csv_path ? csv_path : "");
 
 #ifdef STORAGE_USE_SQLITE3
@@ -329,7 +338,7 @@ int storage_save_session(const score_result_t *result, int scenario,
         " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)", -1, &st, NULL) != SQLITE_OK) return -1;
     sqlite3_bind_text(st, 1, result->student_id, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, result->subject, -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 3, ts, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, ts_start, -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 4, ts, -1, SQLITE_TRANSIENT);
     sqlite3_bind_int  (st, 5, (int)result->elapsed_time_s);
     sqlite3_bind_int  (st, 6, scenario);
