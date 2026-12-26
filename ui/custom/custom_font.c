@@ -1,11 +1,42 @@
 #include "custom_font.h"
+#include <string.h>
 
-static lv_ft_info_t ft_info_normal;  // 普通字体（16号）
+#define FT_CACHE_MAX 8
+static lv_ft_info_t ft_cache[FT_CACHE_MAX];
+static uint32_t     ft_cache_size[FT_CACHE_MAX];
+static char         ft_font_path[256];
+
+static lv_ft_info_t ft_info_normal;  // 普通字体（16号，兼容旧接口）
 static lv_ft_info_t ft_info_lyric;   // 歌词字体（18号）
 
+const lv_font_t* custom_font_get_size(uint32_t size) {
+    if (!ft_font_path[0]) return NULL;
+    for (int i = 0; i < FT_CACHE_MAX; i++) {
+        if (ft_cache_size[i] == size && ft_cache[i].font) return ft_cache[i].font;
+    }
+    for (int i = 0; i < FT_CACHE_MAX; i++) {
+        if (!ft_cache[i].font) {
+            ft_cache[i].name = ft_font_path;
+            ft_cache[i].weight = size;
+            ft_cache[i].style = FT_FONT_STYLE_NORMAL;
+            ft_cache[i].mem = NULL;
+            if (lv_ft_font_init(&ft_cache[i])) {
+                ft_cache_size[i] = size;
+                return ft_cache[i].font;
+            }
+            return NULL;
+        }
+    }
+    return NULL;
+}
+
 const lv_font_t* custom_font_init(const char *font_path, uint32_t font_size) {
+    if (font_path) {
+        snprintf(ft_font_path, sizeof(ft_font_path), "%s", font_path);
+    }
     // 初始化 FreeType（与示例代码一致）
-    lv_freetype_init(8, 16, 256 * 1024);
+    /* max_faces=24：CarTrain 按字号缓存最多 8 个 + 兼容接口 2 个，留足余量 */
+    lv_freetype_init(24, 16, 256 * 1024);
     
     // 初始化普通字体（16号）
     ft_info_normal.name = font_path;

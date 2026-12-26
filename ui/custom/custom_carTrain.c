@@ -10,6 +10,7 @@
  */
 
 #include "custom_carTrain.h"
+#include "carTrain_ui.h"
 #include "custom_cam.h"
 #include "custom_font.h"
 #include "dev/sensor_fusion.h"
@@ -102,9 +103,17 @@ static void on_score_event(const score_event_t *event, void *user_data)
         int total = scoring_engine_get_current_deduction();
         set_label_text(g_carTrain.ui->screen_carTrain_slope_label_countScore,
                        "%d", total);
+        lv_color_t col = event->is_fatal ? lv_color_hex(0xEF4444) :
+                         (total > 0 ? lv_color_hex(0xF59E0B) : lv_color_hex(0x22C55E));
+        lv_obj_set_style_text_color(
+            g_carTrain.ui->screen_carTrain_slope_label_countScore, col, LV_PART_MAIN);
+        char msg[96];
+        snprintf(msg, sizeof(msg), "%s R%02d %s",
+                 event->is_fatal ? "[不合格]" : "[扣分]",
+                 (unsigned)event->rule_id, event->description);
+        carTrain_ui_set_last_event(msg, event->is_fatal);
+        carTrain_ui_show_tip(msg, event->is_fatal);
     }
-
-    /* TODO: 弹窗报警 + 蜂鸣器 + LED */
 }
 
 /* ========== 状态变更回调 ========== */
@@ -117,30 +126,10 @@ static void on_state_change(train_state_t old_state, train_state_t new_state,
 
     printf("[ENGINE] state: %d → %d\n", old_state, new_state);
 
-    if (!g_carTrain.ui || !g_carTrain.ui->screen_carTrain_slope_label_state) return;
+    if (new_state == TRAIN_UPHILL) g_carTrain.countdown_s = 0;
+    else if (new_state == TRAIN_STOP) g_carTrain.countdown_s = 30;
 
-    switch (new_state) {
-    case TRAIN_IDLE:
-        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "待机");
-        break;
-    case TRAIN_PREPARE:
-        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "准备");
-        break;
-    case TRAIN_UPHILL:
-        g_carTrain.countdown_s = 0;
-        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "上坡中");
-        break;
-    case TRAIN_STOP:
-        g_carTrain.countdown_s = 30;
-        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "定点停车");
-        break;
-    case TRAIN_START:
-        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "起步中");
-        break;
-    case TRAIN_FINISH:
-        lv_label_set_text(g_carTrain.ui->screen_carTrain_slope_label_state, "结束");
-        break;
-    }
+    carTrain_ui_set_phase(new_state);
 }
 
 /* ========== 50ms LVGL 定时器 ========== */
@@ -194,16 +183,35 @@ static void carTrain_timer_cb(lv_timer_t *timer)
     /* 前保险杠距离 */
     if (data.uwb_valid) {
         set_label_text(ui->screen_carTrain_slope_label_frontNum, "%.0f", data.distance_cm);
+    } else {
+        set_label_text(ui->screen_carTrain_slope_label_frontNum, "--");
     }
 
     /* 右边距（暂用距离替代，实际需要两个 UWB） */
     if (data.uwb_valid) {
         set_label_text(ui->screen_carTrain_slope_label_rightNum, "%.0f", data.distance_cm);
+    } else {
+        set_label_text(ui->screen_carTrain_slope_label_rightNum, "--");
     }
 
     /* 扣分累计 */
     int deduction = scoring_engine_get_current_deduction();
     set_label_text(ui->screen_carTrain_slope_label_countScore, "%d", deduction);
+    lv_obj_set_style_text_color(
+        ui->screen_carTrain_slope_label_countScore,
+        deduction >= 20 ? lv_color_hex(0xEF4444) :
+        (deduction > 0 ? lv_color_hex(0xF59E0B) : lv_color_hex(0x22C55E)),
+        LV_PART_MAIN);
+    Obd2_Data_t obd;
+    if (ipc_obd2_get_data(&obd) == 0) {
+        carTrain_ui_set_protocol(&obd);
+    }
+    if (data.obd2_valid) {
+        carTrain_ui_set_body_status(data.seatbelt, data.handbrake,
+                                    data.door_closed, data.turn_left);
+    } else {
+        carTrain_ui_set_body_status(-1, -1, -1, -1);
+    }
 
     /* 倒计时 + 进度条（仅在 STOP 状态） */
     train_state_t st = scoring_engine_get_state();
@@ -298,11 +306,8 @@ void carTrain_slope_init(lv_ui *ui)
     g_carTrain.initialized = true;
     printf("[carTrain] slope module initialized\n");
 
-    /* 动态中文标签使用 FreeType 字体，确保不会缺字 */
-    if (ui->screen_carTrain_slope_label_state) {
-        lv_obj_set_style_text_font(ui->screen_carTrain_slope_label_state,
-                                   custom_font_get(), LV_PART_MAIN);
-    }
+    /* 清除上一次页面残留的提示条 */
+    carTrain_ui_clear_tip();
 
     if (g_carTrain.auto_start) {
         g_carTrain.auto_start = false;
@@ -337,6 +342,8 @@ void carTrain_start_training(void)
     }
 
     printf("[carTrain] training started\n");
+    carTrain_ui_set_buttons(1);
+    carTrain_ui_set_last_event("训练中：正在采集 CAN / ISO-TP 数据...", false);
 }
 
 void carTrain_pause_training(void)
@@ -363,15 +370,7 @@ void carTrain_pause_training(void)
 
     printf("[carTrain] training %s\n", g_carTrain.paused ? "paused" : "resumed");
 
-    /* 更新按钮文字 + 使用动态中文字体 */
-    if (g_carTrain.ui && g_carTrain.ui->screen_carTrain_slope_btn_stop) {
-        lv_obj_t *btn = g_carTrain.ui->screen_carTrain_slope_btn_stop;
-        lv_obj_t *label = lv_obj_get_child(btn, 0);
-        if (label) {
-            lv_label_set_text(label, g_carTrain.paused ? "继续" : "暂停");
-            lv_obj_set_style_text_font(label, custom_font_get(), LV_PART_MAIN);
-        }
-    }
+    carTrain_ui_set_buttons(g_carTrain.paused ? 2 : 1);
 }
 
 void carTrain_end_training(void)
@@ -379,6 +378,7 @@ void carTrain_end_training(void)
     if (!g_carTrain.training) return;
 
     g_carTrain.training = false;
+    carTrain_ui_set_buttons(3);
 
     /* 停止定时器 */
     if (g_carTrain.timer) {
@@ -398,9 +398,9 @@ void carTrain_end_training(void)
 
     /* 落库：session + 扣分事件 + CSV 曲线（板端只写一次，不做管理） */
     storage_csv_close(g_carTrain.csv_id);
-    char csv_path[128];
-    snprintf(csv_path, sizeof(csv_path), STORAGE_CSV_DIR "/session_%d.csv",
-             g_carTrain.csv_id);
+    char csv_path[160];
+    snprintf(csv_path, sizeof(csv_path), "%s/session_%d.csv",
+             storage_get_csv_dir(), g_carTrain.csv_id);
     int sid = storage_save_session(&g_carTrain.result, g_carTrain.scenario, csv_path);
     printf("[carTrain] training ended, score=%d, passed=%d, session_id=%d, scenario=%d\n",
            g_carTrain.result.total_score, g_carTrain.result.passed,

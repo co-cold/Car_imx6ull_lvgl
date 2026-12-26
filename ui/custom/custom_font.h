@@ -20,5 +20,6 @@
 const lv_font_t* custom_font_init(const char *font_path, uint32_t font_size);
 const lv_font_t* custom_font_get(void);
 const lv_font_t* custom_font_get_lyric(void);  // 歌词专用字体（比普通字体大2号）
+const lv_font_t* custom_font_get_size(uint32_t size);  // 按字号获取动态中文字体（完整字库）
 
 #endif
