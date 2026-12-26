@@ -57,6 +57,46 @@ static int exec_sql(const char *sql)
     }
     return 0;
 }
+
+static void col_copy(sqlite3_stmt *st, int idx, char *dst, size_t n)
+{
+    const unsigned char *t = sqlite3_column_text(st, idx);
+    snprintf(dst, n, "%s", t ? (const char *)t : "");
+}
+
+static int table_has_column(const char *tbl, const char *col)
+{
+    char sql[64];
+    snprintf(sql, sizeof(sql), "PRAGMA table_info(%s)", tbl);
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(g_db, sql, -1, &st, NULL) != SQLITE_OK) return 0;
+    int found = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        const unsigned char *nm = sqlite3_column_text(st, 1);
+        if (nm && strcmp((const char *)nm, col) == 0) { found = 1; break; }
+    }
+    sqlite3_finalize(st);
+    return found;
+}
+
+/* 旧库升级：为早期只有 id/name/student_no/created_at 的 students 表补列 */
+static void students_migrate(void)
+{
+    static const struct { const char *col; const char *decl; } adds[] = {
+        {"gender", "TEXT"}, {"phone", "TEXT"}, {"license_type", "TEXT"},
+        {"coach", "TEXT"}, {"enroll_date", "TEXT"}, {"subject_stage", "TEXT"},
+        {"status", "TEXT"}, {"remark", "TEXT"}, {"updated_at", "TEXT"},
+    };
+    int added = 0;
+    for (unsigned i = 0; i < sizeof(adds) / sizeof(adds[0]); i++) {
+        if (table_has_column("students", adds[i].col)) continue;
+        char sql[96];
+        snprintf(sql, sizeof(sql), "ALTER TABLE students ADD COLUMN %s %s",
+                 adds[i].col, adds[i].decl);
+        if (exec_sql(sql) == 0) added++;
+    }
+    if (added) printf("[storage] students migrated: +%d columns\n", added);
+}
 #endif
 
 int storage_init(const char *db_path)
@@ -69,6 +109,7 @@ int storage_init(const char *db_path)
     snprintf(g_db_path, sizeof(g_db_path), "%s", use);
 
 #ifdef STORAGE_USE_SQLITE3
+    if (g_db) return 0;   /* 幂等：登录校验与训练模块可能各调一次 */
     if (sqlite3_open(g_db_path, &g_db) != SQLITE_OK) {
         fprintf(stderr, "[storage] open failed: %s\n", sqlite3_errmsg(g_db));
         return -1;
@@ -90,6 +131,7 @@ int storage_init(const char *db_path)
         " pass_rate REAL, avg_d_long REAL, last_training TEXT);"
         ) != 0) return -1;
     printf("[storage] sqlite ready: %s\n", g_db_path);
+    students_migrate();
 #else
     snprintf(g_jsonl, sizeof(g_jsonl), "%s.jsonl", g_db_path);
     FILE *f = fopen(g_jsonl, "a");
@@ -108,23 +150,102 @@ void storage_close(void)
 #endif
 }
 
+void *storage_sqlite_handle(void)
+{
+#ifdef STORAGE_USE_SQLITE3
+    return g_db;
+#else
+    return NULL;
+#endif
+}
+
+int storage_student_find(const char *student_id, storage_student_t *out)
+{
+    if (!student_id || !*student_id) return -1;
+    if (out) memset(out, 0, sizeof(*out));
+#ifdef STORAGE_USE_SQLITE3
+    if (!g_db) return -1;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(g_db,
+        "SELECT id,name,gender,phone,license_type,coach,enroll_date,subject_stage,"
+        "status,remark,created_at FROM students WHERE id=?",
+        -1, &st, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_text(st, 1, student_id, -1, SQLITE_TRANSIENT);
+    int rc = sqlite3_step(st);
+    if (rc == SQLITE_ROW) {
+        if (out) {
+            col_copy(st, 0, out->id, sizeof(out->id));
+            col_copy(st, 1, out->name, sizeof(out->name));
+            col_copy(st, 2, out->gender, sizeof(out->gender));
+            col_copy(st, 3, out->phone, sizeof(out->phone));
+            col_copy(st, 4, out->license_type, sizeof(out->license_type));
+            col_copy(st, 5, out->coach, sizeof(out->coach));
+            col_copy(st, 6, out->enroll_date, sizeof(out->enroll_date));
+            col_copy(st, 7, out->subject_stage, sizeof(out->subject_stage));
+            col_copy(st, 8, out->status, sizeof(out->status));
+            col_copy(st, 9, out->remark, sizeof(out->remark));
+            col_copy(st, 10, out->created_at, sizeof(out->created_at));
+        }
+        sqlite3_finalize(st);
+        return 1;
+    }
+    sqlite3_finalize(st);
+    return 0;
+#else
+    (void)out;
+    return 0;
+#endif
+}
+
+int storage_student_ensure(const char *student_id, const char *name,
+                           const char *license_type, const char *coach)
+{
+    if (!student_id || !*student_id) return -1;
+#ifdef STORAGE_USE_SQLITE3
+    if (!g_db) return -1;
+    int r = storage_student_find(student_id, NULL);
+    if (r == 1) return 0;
+    if (r < 0) return -1;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(g_db,
+        "INSERT OR IGNORE INTO students(id,name,student_no,gender,phone,license_type,"
+        "coach,enroll_date,subject_stage,status,remark,created_at,updated_at)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", -1, &st, NULL) != SQLITE_OK) return -1;
+    char ts[32], day[16];
+    now_str(ts, sizeof(ts));
+    snprintf(day, sizeof(day), "%.10s", ts);
+    sqlite3_bind_text(st, 1, student_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, (name && *name) ? name : "体验学员", -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, student_id, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, "", -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 5, "", -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 6, (license_type && *license_type) ? license_type : "C1",
+                      -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 7, (coach && *coach) ? coach : "未分配", -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 8, day, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 9, "科目二", -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 10, "在训", -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 11, "", -1, SQLITE_STATIC);
+    sqlite3_bind_text(st, 12, ts, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 13, ts, -1, SQLITE_TRANSIENT);
+    int ok = (sqlite3_step(st) == SQLITE_DONE);
+    sqlite3_finalize(st);
+    if (ok) printf("[storage] student created: %s %s\n", student_id, name ? name : "");
+    return ok ? 0 : -1;
+#else
+    (void)name; (void)license_type; (void)coach;
+    return 0;
+#endif
+}
+
 int storage_student_auth(const char *student_id, const char *name)
 {
     if (!student_id || !*student_id) return -1;
 #ifdef STORAGE_USE_SQLITE3
-    sqlite3_stmt *st;
-    int rc = sqlite3_prepare_v2(g_db, "SELECT id FROM students WHERE id=?", -1, &st, NULL);
-    if (rc != SQLITE_OK) return -1;
-    sqlite3_bind_text(st, 1, student_id, -1, SQLITE_TRANSIENT);
-    rc = sqlite3_step(st);
-    sqlite3_finalize(st);
-    if (rc == SQLITE_ROW) return 1;
-    char sql[256], ts[32];
-    now_str(ts, sizeof(ts));
-    snprintf(sql, sizeof(sql),
-        "INSERT OR IGNORE INTO students(id,name,student_no,created_at) VALUES('%s','%s','%s','%s')",
-        student_id, name ? name : student_id, student_id, ts);
-    return exec_sql(sql) == 0 ? 0 : -1;
+    int r = storage_student_find(student_id, NULL);
+    if (r == 1) return 1;
+    if (r < 0) return -1;
+    return storage_student_ensure(student_id, name, NULL, NULL) == 0 ? 0 : -1;
 #else
     (void)name;
     return 0;   /* 降级模式不校验学员，局域网服务侧负责 */

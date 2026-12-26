@@ -41,6 +41,9 @@ lv_ui *carTrain_get_ui(void);
 /* 获取当前评分结果（供 score 页面使用） */
 const score_result_t *carTrain_get_result(void);
 
+/* 是否正在训练（非 0 表示训练中；用于「返回菜单」等交互拦截，避免误触丢成绩） */
+int carTrain_is_running(void);
+
 #ifdef __cplusplus
 }
 #endif

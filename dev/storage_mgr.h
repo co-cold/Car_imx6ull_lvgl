@@ -44,12 +44,37 @@ typedef struct {
     char   last_training[32];
 } storage_summary_t;
 
-/* 初始化（建库/建表或建降级文件） */
+/* 学员档案（驾校实际字段：姓名/性别/手机/报考车型/教练/报名日期/当前科目/状态） */
+typedef struct {
+    char   id[16];            /* 学员编号（登录号） */
+    char   name[32];
+    char   gender[8];         /* 男 / 女 */
+    char   phone[20];
+    char   license_type[8];   /* 报考车型：C1 / C2 / B2 */
+    char   coach[32];         /* 带教教练 */
+    char   enroll_date[16];   /* 报名日期 YYYY-MM-DD */
+    char   subject_stage[12]; /* 当前科目：科目一..科目四 / 已结业 */
+    char   status[12];        /* 状态：在训 / 暂停 / 结业 */
+    char   remark[64];
+    char   created_at[32];
+} storage_student_t;
+
+/* 初始化（建库/建表或建降级文件）；重复调用直接返回 0（幂等） */
 int  storage_init(const char *db_path);
 void storage_close(void);
 
-/* 学员验证：存在返回 1，不存在则插入并返回 0，出错 -1 */
+/* 学员验证：存在返回 1，不存在则插入并返回 0，出错 -1（兼容旧接口） */
 int  storage_student_auth(const char *student_id, const char *name);
+
+/* 查学员档案：找到返回 1 并填充 out；未建档返回 0；出错 -1 */
+int  storage_student_find(const char *student_id, storage_student_t *out);
+
+/* 确保示例/体验学员存在：不存在则按给定信息建档（缺省字段自动补全），返回 0 */
+int  storage_student_ensure(const char *student_id, const char *name,
+                            const char *license_type, const char *coach);
+
+/* 供查询工具（score_query）复用同一 SQLite 连接；未启用 SQLite 返回 NULL */
+void *storage_sqlite_handle(void);
 
 /* 训练结束：写一条 session + 全部扣分事件，返回 session_id（>0 成功） */
 int  storage_save_session(const score_result_t *result, int scenario,

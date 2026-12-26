@@ -62,6 +62,11 @@ static struct {
     lv_timer_t *tip_timer;
     int       buttons_mode;
 
+    /* 当前登录学员档案（登录页查库校验后缓存，供顶部栏/档案弹窗/学员卡使用） */
+    storage_student_t stu;
+    int       stu_ok;
+    lv_obj_t *student_popup;
+
     /* 登录页 */
     lv_obj_t *login_input;
     lv_obj_t *login_hint;
@@ -75,17 +80,37 @@ static struct {
     lv_obj_t *slope_phase_bar[5];
     lv_obj_t *slope_phase_label;
     lv_obj_t *slope_deduct;
-    lv_obj_t *slope_last_event;
+    lv_obj_t *slope_last_event;      /* 主界面「最近事件」大号标签 */
     lv_obj_t *slope_body[4];
-    lv_obj_t *slope_proto;
-    lv_obj_t *slope_scene;
+    lv_obj_t *slope_proto;           /* 诊断面板内 CAN/ISO-TP 帧计数 */
+    lv_obj_t *slope_scene;           /* 诊断面板内 场景/相位 */
+    lv_obj_t *diag_event;            /* 诊断面板内 最近事件 */
     lv_obj_t *slope_rules_popup;
     int       selected_subject;
+
+    /* 训练页 · 开关/折叠控件 */
+    lv_obj_t *cam_card;
+    lv_obj_t *cam_canvas;
+    lv_obj_t *cam_live;
+    lv_obj_t *cam_chip;
+    lv_obj_t *cam_chip_lbl;
+    lv_obj_t *cam_hint;
+    lv_obj_t *stu_card;              /* 摄像头折叠后露出的学员信息卡 */
+    int       cam_hidden;
+    lv_obj_t *diag_main[2];          /* 默认视图：阶段卡 + 最近事件卡 */
+    lv_obj_t *diag_panel;            /* 诊断抽屉：车身状态 + CAN/ISO-TP + 最近事件 */
+    lv_obj_t *diag_chip;
+    lv_obj_t *diag_chip_lbl;
+    int       diag_open;
 } g_ui;
 
 /* 登录缓冲区（与 custom_carTrain.c 共享） */
 char login_buf[8] = {0};
 static int login_len = 0;
+
+static bool ui_load_student(void);
+static void student_popup_show(void);
+static void header_num_cb(lv_event_t *e);
 
 /* 摄像头 canvas 占位缓冲（176x144 RGB565），camera_ui_init 会替换为真实帧缓冲 */
 static lv_color_t g_cam_dummy[176 * 144];
@@ -373,10 +398,35 @@ static lv_obj_t *mk_screen(lv_ui *ui, lv_obj_t **slot, bool *del_flag)
     lv_obj_clear_flag(*slot, LV_OBJ_FLAG_SCROLLABLE);
     *del_flag = true;
     anim_reset();
+    /* 弹窗挂在旧屏幕上，切页后随旧屏一起销毁，这里同步清空避免悬空指针 */
+    g_ui.slope_rules_popup = NULL;
+    g_ui.student_popup = NULL;
     return *slot;
 }
 
-/* 统一顶部栏：学员编号 + 页面标题 + 右侧状态徽标 */
+/* 懒加载当前登录学员档案（登录时已校验缓存；从其他路径进入时兜底查一次库） */
+static bool ui_load_student(void)
+{
+    if (g_ui.stu_ok) return true;
+    if (!login_buf[0]) return false;
+    if (storage_init(NULL) != 0) return false;
+    memset(&g_ui.stu, 0, sizeof(g_ui.stu));
+    if (storage_student_find(login_buf, &g_ui.stu) == 1) {
+        g_ui.stu_ok = 1;
+        return true;
+    }
+    return false;
+}
+
+/* 点击顶部栏左侧「姓名 · 学号」→ 弹出学员档案卡 */
+static void header_num_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    carTrain_ui_clear_tip();
+    student_popup_show();
+}
+
+/* 统一顶部栏：学员姓名·编号（可点开档案）+ 页面标题 + 右侧状态徽标 */
 static lv_obj_t *mk_header(lv_obj_t *scr, const char *title,
                            const char *badge, lv_obj_t **num_slot,
                            lv_obj_t **badge_slot)
@@ -399,8 +449,16 @@ static lv_obj_t *mk_header(lv_obj_t *scr, const char *title,
     lv_obj_set_style_border_width(strip, 0, LV_PART_MAIN);
     lv_obj_set_style_pad_all(strip, 0, LV_PART_MAIN);
 
-    lv_obj_t *num = mk_label(bar, "学员 2026001", F_CN16, C_PRIMARY, 20, 11, 200,
+    lv_obj_t *num = mk_label(bar, "学员 2026001", F_CN16, C_PRIMARY, 20, 11, 210,
                              LV_TEXT_ALIGN_LEFT);
+    lv_obj_add_flag(num, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(num, C_CARD2, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(num, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(num, 8, LV_PART_MAIN);
+    lv_obj_set_style_pad_left(num, 6, LV_PART_MAIN);
+    lv_obj_set_style_pad_right(num, 6, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(num, 150, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(num, header_num_cb, LV_EVENT_CLICKED, NULL);
     if (num_slot) *num_slot = num;
 
     mk_label(bar, title, F_CN20, C_TEXT, 230, 9, 340, LV_TEXT_ALIGN_CENTER);
@@ -415,8 +473,14 @@ static lv_obj_t *mk_header(lv_obj_t *scr, const char *title,
 static void header_set_num(lv_obj_t *num)
 {
     if (!num) return;
-    if (login_buf[0]) lv_label_set_text_fmt(num, "学员 %s", login_buf);
-    else lv_label_set_text(num, "学员 --");
+    if (login_buf[0]) {
+        if (ui_load_student() && g_ui.stu.name[0])
+            lv_label_set_text_fmt(num, " %s · %s ", g_ui.stu.name, login_buf);
+        else
+            lv_label_set_text_fmt(num, " 学员 %s ", login_buf);
+    } else {
+        lv_label_set_text(num, " 学员 -- ");
+    }
 }
 
 /* ================= 轻量提示条（Toast，带滑入动效） ================= */
@@ -492,7 +556,16 @@ static void login_update_input(lv_ui *ui)
 
 static void login_go_subject(void)
 {
-    carTrain_ui_show_tip("登录成功，请选择训练科目", false);
+    char msg[128];
+    if (g_ui.stu_ok && g_ui.stu.name[0]) {
+        snprintf(msg, sizeof(msg), "欢迎 %s · %s · 教练 %s",
+                 g_ui.stu.name,
+                 g_ui.stu.license_type[0] ? g_ui.stu.license_type : "车型未填",
+                 g_ui.stu.coach[0] ? g_ui.stu.coach : "未分配");
+    } else {
+        snprintf(msg, sizeof(msg), "登录成功，请选择训练科目");
+    }
+    carTrain_ui_show_tip(msg, false);
     ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain_subject,
                           guider_ui.screen_carTrain_subject_del,
                           &guider_ui.screen_carTrain_login_del,
@@ -536,14 +609,42 @@ static void login_confirm_cb(lv_event_t *e)
         carTrain_ui_show_tip("请输入至少 6 位学员编号", true);
         return;
     }
-    login_go_subject();
+    /* 登录校验：学员编号必须在档案库中（由管理端/小程序建档），板端不主动建档 */
+    g_ui.stu_ok = 0;
+    memset(&g_ui.stu, 0, sizeof(g_ui.stu));
+    if (storage_init(NULL) != 0) {
+        carTrain_ui_show_tip("学员档案库不可用，请检查数据目录", true);
+        return;
+    }
+    int r = storage_student_find(login_buf, &g_ui.stu);
+    if (r == 1) {
+        g_ui.stu_ok = 1;
+        if (g_ui.stu.status[0] && strcmp(g_ui.stu.status, "在训") != 0) {
+            char msg[96];
+            snprintf(msg, sizeof(msg), "学员状态为「%s」，暂不能上机训练，请联系教练", g_ui.stu.status);
+            carTrain_ui_show_tip(msg, true);
+            g_ui.stu_ok = 0;
+            return;
+        }
+        login_go_subject();
+    } else if (r == 0) {
+        carTrain_ui_show_tip("未查到该学员档案，请先建档或点「一键体验」", true);
+    } else {
+        carTrain_ui_show_tip("读取学员档案失败，请检查数据目录权限", true);
+    }
 }
 
 static void login_onekey_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    /* 一键体验：确保示例学员 2026001（张伟 / C1 / 李强）已建档，再直接登录 */
+    storage_init(NULL);
+    storage_student_ensure("2026001", "张伟", "C1", "李强");
     snprintf(login_buf, sizeof(login_buf), "2026001");
     login_len = 7;
+    g_ui.stu_ok = 0;
+    memset(&g_ui.stu, 0, sizeof(g_ui.stu));
+    if (storage_student_find(login_buf, &g_ui.stu) == 1) g_ui.stu_ok = 1;
     login_update_input(carTrain_get_ui());
     login_go_subject();
 }
@@ -562,6 +663,12 @@ void setup_scr_screen_carTrain_login(lv_ui *ui)
 {
     lv_obj_t *scr = mk_screen(ui, &ui->screen_carTrain_login,
                               &ui->screen_carTrain_login_del);
+
+    /* 每次回到登录页都清空输入与档案缓存，避免沿用上一位学员 */
+    login_len = 0;
+    login_buf[0] = '\0';
+    g_ui.stu_ok = 0;
+    memset(&g_ui.stu, 0, sizeof(g_ui.stu));
 
     /* 全屏插画背景 */
     if (!mk_img(scr, "hero_login", 800, 480, 0, 0)) {
@@ -642,6 +749,10 @@ void setup_scr_screen_carTrain_login(lv_ui *ui)
                         login_onekey_cb, LV_EVENT_CLICKED, ui);
     lv_obj_add_event_cb(ui->screen_carTrain_login_btn_login02,
                         login_confirm_cb, LV_EVENT_CLICKED, ui);
+
+    /* 演示引导：说明示例学员与一键体验入口（真实学员需先在管理端建档） */
+    mk_label(right, "示例学员 2026001 张伟 · C1 · 可点「一键体验」", F_CN12, C_DIM,
+             20, 352, 312, LV_TEXT_ALIGN_CENTER);
 
     anim_reg(right);
 
@@ -760,6 +871,88 @@ void setup_scr_screen_carTrain_subject(lv_ui *ui)
     anim_play_in();
 }
 
+/* ================= 学员档案弹窗（点顶部栏「姓名 · 学号」打开） ================= */
+
+static const char *nn(const char *s)
+{
+    return (s && s[0]) ? s : "--";
+}
+
+static void student_popup_close_cb(lv_event_t *e)
+{
+    (void)e;
+    if (g_ui.student_popup && lv_obj_is_valid(g_ui.student_popup)) {
+        lv_obj_del(g_ui.student_popup);
+    }
+    g_ui.student_popup = NULL;
+}
+
+static void student_popup_show(void)
+{
+    if (g_ui.student_popup && lv_obj_is_valid(g_ui.student_popup)) {
+        student_popup_close_cb(NULL);   /* 再点一次即收起 */
+        return;
+    }
+    if (!login_buf[0]) return;
+    lv_obj_t *scr = lv_scr_act();
+    if (!scr) return;
+
+    lv_obj_t *mask = lv_obj_create(scr);
+    lv_obj_set_size(mask, 800, 480);
+    lv_obj_set_style_bg_color(mask, lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(mask, 160, LV_PART_MAIN);
+    lv_obj_set_style_border_width(mask, 0, LV_PART_MAIN);
+    lv_obj_set_style_radius(mask, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(mask, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(mask, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(mask, student_popup_close_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *card = mk_card(mask, 190, 44, 420, 392);
+    lv_obj_set_style_border_color(card, C_PRIMARY, LV_PART_MAIN);
+    lv_obj_set_style_border_width(card, 2, LV_PART_MAIN);
+    mk_label(card, "学员档案", F_CN20, C_PRIMARY, 20, 10, 380, LV_TEXT_ALIGN_CENTER);
+
+    char txt[1024];
+    if (ui_load_student()) {
+        storage_summary_t sum;
+        storage_get_summary(g_ui.stu.id, &sum);
+        char rate[16];
+        if (sum.total_sessions > 0) snprintf(rate, sizeof(rate), "%.1f%%", sum.pass_rate * 100.0f);
+        else snprintf(rate, sizeof(rate), "--");
+        snprintf(txt, sizeof(txt),
+                 "学员编号：%s\n"
+                 "姓    名：%s        性别：%s\n"
+                 "学员状态：%s\n"
+                 "手机号码：%s\n"
+                 "报考车型：%s        带教教练：%s\n"
+                 "报名日期：%s        当前科目：%s\n"
+                 "备    注：%s\n"
+                 "【训练统计】\n"
+                 "训练 %d 次 · 合格 %d 次 · 合格率 %s\n"
+                 "最近训练：%s",
+                 nn(g_ui.stu.id), nn(g_ui.stu.name), nn(g_ui.stu.gender),
+                 nn(g_ui.stu.status), nn(g_ui.stu.phone),
+                 nn(g_ui.stu.license_type), nn(g_ui.stu.coach),
+                 nn(g_ui.stu.enroll_date), nn(g_ui.stu.subject_stage),
+                 nn(g_ui.stu.remark),
+                 sum.total_sessions, sum.passed_sessions, rate,
+                 nn(sum.last_training));
+    } else {
+        snprintf(txt, sizeof(txt),
+                 "未查询到学员档案（学号 %s）\n请先在管理端为学员建档，\n或点登录页「一键体验」使用示例学员。",
+                 login_buf);
+    }
+    lv_obj_t *body = mk_label(card, txt, F_CN14, C_TEXT, 20, 46, 380, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_style_text_line_space(body, 6, LV_PART_MAIN);
+
+    lv_obj_t *btn = mk_btn(card, "关闭", 160, 342, 100, 36, C_PRIMARY, ui_cn_font_n(16));
+    lv_obj_add_event_cb(btn, student_popup_close_cb, LV_EVENT_CLICKED, NULL);
+
+    g_ui.student_popup = mask;
+    lv_obj_move_foreground(mask);
+    slide_fade_in(card);
+}
+
 /* ================= 规则弹窗（训练页） ================= */
 
 static void rules_popup_close_cb(lv_event_t *e)
@@ -857,6 +1050,11 @@ static void slope_rules_cb(lv_event_t *e)
 static void slope_back_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    /* 交互保护：训练进行中误触「返回菜单」会直接丢弃本次成绩，先要求结束训练 */
+    if (carTrain_is_running()) {
+        carTrain_ui_show_tip("训练进行中，请先点「结束训练」再返回菜单", true);
+        return;
+    }
     carTrain_slope_deinit();
     ui_load_scr_animation(&guider_ui, &guider_ui.screen_carTrain_subject,
                           guider_ui.screen_carTrain_subject_del,
@@ -882,6 +1080,103 @@ static lv_obj_t *mk_meter(lv_obj_t *scr, int32_t x, int32_t y, int32_t w, int32_
     return v;
 }
 
+/* 摄像头卡折叠/展开：隐藏画面时卡片收缩为 44px 标题条，并露出学员信息卡 */
+static void set_h_exec(void *p, int32_t v)
+{
+    lv_obj_set_height((lv_obj_t *)p, (lv_coord_t)v);
+}
+
+static void cam_toggle_apply(int hidden, bool animate)
+{
+    if (!g_ui.cam_card) return;
+    g_ui.cam_hidden = hidden;
+    if (g_ui.cam_canvas) {
+        if (hidden) lv_obj_add_flag(g_ui.cam_canvas, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(g_ui.cam_canvas, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_ui.cam_live) {
+        if (hidden) lv_obj_add_flag(g_ui.cam_live, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(g_ui.cam_live, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_ui.cam_hint) {
+        if (hidden) lv_obj_clear_flag(g_ui.cam_hint, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(g_ui.cam_hint, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_ui.stu_card) {
+        if (hidden) {
+            lv_obj_clear_flag(g_ui.stu_card, LV_OBJ_FLAG_HIDDEN);
+            slide_fade_in(g_ui.stu_card);
+        } else {
+            lv_obj_add_flag(g_ui.stu_card, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (g_ui.cam_chip) {
+        lv_obj_set_style_bg_color(g_ui.cam_chip, hidden ? C_PRIMARY : lv_color_hex(0x0B1220),
+                                  LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(g_ui.cam_chip, hidden ? 255 : 200, LV_PART_MAIN);
+        lv_obj_set_pos(g_ui.cam_chip, 144, hidden ? 10 : 14);
+    }
+    if (g_ui.cam_chip_lbl) {
+        lv_label_set_text(g_ui.cam_chip_lbl, hidden ? "展开" : "隐藏");
+        lv_obj_set_style_text_color(g_ui.cam_chip_lbl, hidden ? lv_color_hex(0x06202A) : C_TEXT,
+                                    LV_PART_MAIN);
+    }
+    int to_h = hidden ? 44 : 160;
+    if (animate) {
+        lv_anim_t a;
+        lv_anim_init(&a);
+        lv_anim_set_var(&a, g_ui.cam_card);
+        lv_anim_set_exec_cb(&a, set_h_exec);
+        lv_anim_set_values(&a, lv_obj_get_height(g_ui.cam_card), to_h);
+        lv_anim_set_time(&a, 180);
+        lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+        lv_anim_start(&a);
+    } else {
+        lv_obj_set_height(g_ui.cam_card, to_h);
+    }
+}
+
+static void cam_card_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    cam_toggle_apply(!g_ui.cam_hidden, true);
+}
+
+/* 诊断抽屉开关：关闭时显示「阶段卡 + 最近事件卡」，打开时切换为「车身状态 + CAN/ISO-TP 链路」面板 */
+static void diag_toggle_apply(int open, bool animate)
+{
+    g_ui.diag_open = open;
+    for (int i = 0; i < 2; i++) {
+        if (!g_ui.diag_main[i]) continue;
+        if (open) lv_obj_add_flag(g_ui.diag_main[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(g_ui.diag_main[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (g_ui.diag_panel) {
+        if (open) {
+            lv_obj_clear_flag(g_ui.diag_panel, LV_OBJ_FLAG_HIDDEN);
+            if (animate) slide_fade_in(g_ui.diag_panel);
+            else lv_obj_set_style_opa(g_ui.diag_panel, 255, 0);
+        } else {
+            lv_obj_add_flag(g_ui.diag_panel, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    if (g_ui.diag_chip) {
+        lv_obj_set_style_bg_color(g_ui.diag_chip, open ? C_PRIMARY : C_CARD2, LV_PART_MAIN);
+        lv_obj_set_style_border_color(g_ui.diag_chip, open ? C_PRIMARY : C_BORDER, LV_PART_MAIN);
+    }
+    if (g_ui.diag_chip_lbl) {
+        lv_label_set_text(g_ui.diag_chip_lbl, open ? "收起" : "诊断");
+        lv_obj_set_style_text_color(g_ui.diag_chip_lbl, open ? lv_color_hex(0x06202A) : C_PRIMARY,
+                                    LV_PART_MAIN);
+    }
+}
+
+static void diag_chip_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    diag_toggle_apply(!g_ui.diag_open, true);
+}
+
 void setup_scr_screen_carTrain_slope(lv_ui *ui)
 {
     lv_obj_t *scr = mk_screen(ui, &ui->screen_carTrain_slope,
@@ -890,18 +1185,113 @@ void setup_scr_screen_carTrain_slope(lv_ui *ui)
                              &ui->screen_carTrain_slope_label_num,
                              &g_ui.slope_top_badge));
 
-    /* —— 摄像头预览卡（176x144） —— */
+    /* 复位训练页控件缓存与开关状态（再练一次/再次进入时为全新页面） */
+    g_ui.cam_card = g_ui.cam_canvas = g_ui.cam_live = g_ui.cam_chip = NULL;
+    g_ui.cam_chip_lbl = g_ui.cam_hint = g_ui.stu_card = NULL;
+    g_ui.diag_main[0] = g_ui.diag_main[1] = g_ui.diag_panel = NULL;
+    g_ui.diag_chip = g_ui.diag_chip_lbl = g_ui.diag_event = NULL;
+    g_ui.slope_last_event = g_ui.slope_proto = g_ui.slope_scene = NULL;
+    for (int i = 0; i < 4; i++) g_ui.slope_body[i] = NULL;
+    g_ui.cam_hidden = 0;
+    g_ui.diag_open = 0;
+    g_ui.slope_phase_label = NULL;
+    for (int i = 0; i < 5; i++) g_ui.slope_phase_bar[i] = NULL;
+
+    /* —— 页眉右侧：诊断抽屉开关（常驻，不被抽屉遮挡） —— */
+    g_ui.diag_chip = mk_btn(scr, "诊断", 556, 8, 64, 30, C_CARD2, ui_cn_font_n(14));
+    lv_obj_set_style_border_color(g_ui.diag_chip, C_BORDER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(g_ui.diag_chip, 1, LV_PART_MAIN);
+    lv_obj_set_style_radius(g_ui.diag_chip, 15, LV_PART_MAIN);
+    g_ui.diag_chip_lbl = lv_obj_get_child(g_ui.diag_chip, 0);
+    if (g_ui.diag_chip_lbl)
+        lv_obj_set_style_text_color(g_ui.diag_chip_lbl, C_PRIMARY, LV_PART_MAIN);
+    lv_obj_add_event_cb(g_ui.diag_chip, diag_chip_cb, LV_EVENT_CLICKED, ui);
+
+    /* —— 左列：摄像头预览卡（176x144，点击卡片可折叠/展开） —— */
     lv_obj_t *cam_card = mk_card(scr, 20, 54, 208, 160);
+    g_ui.cam_card = cam_card;
+    lv_obj_add_flag(cam_card, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(cam_card, cam_card_cb, LV_EVENT_CLICKED, ui);
+
     lv_obj_t *canvas = lv_canvas_create(cam_card);
     memset(g_cam_dummy, 0, sizeof(g_cam_dummy));
     lv_canvas_set_buffer(canvas, g_cam_dummy, 176, 144, LV_IMG_CF_TRUE_COLOR);
     lv_obj_set_pos(canvas, 16, 8);
     ui->screen_carTrain_slope_canvas_cam = canvas;
+    g_ui.cam_canvas = canvas;
     anim_reg(cam_card);
 
-    lv_obj_t *live = mk_label(scr, "● LIVE", F_CN12, C_LIVE, 32, 60, 80,
-                              LV_TEXT_ALIGN_LEFT);
-    blink_start(live);
+    g_ui.cam_live = mk_label(cam_card, "● LIVE", F_CN12, C_LIVE, 26, 14, 80, LV_TEXT_ALIGN_LEFT);
+    blink_start(g_ui.cam_live);
+
+    /* 折叠后显示的提示（展开时隐藏） */
+    g_ui.cam_hint = mk_label(cam_card, "摄像头已收起", F_CN14, C_MUTED, 14, 12, 110,
+                             LV_TEXT_ALIGN_LEFT);
+    lv_obj_add_flag(g_ui.cam_hint, LV_OBJ_FLAG_HIDDEN);
+
+    /* 右上角「隐藏/展开」小胶囊（视觉提示；点击由卡片统一处理） */
+    lv_obj_t *chip = lv_obj_create(cam_card);
+    lv_obj_set_pos(chip, 144, 14);
+    lv_obj_set_size(chip, 48, 24);
+    lv_obj_set_style_bg_color(chip, lv_color_hex(0x0B1220), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(chip, 200, LV_PART_MAIN);
+    lv_obj_set_style_border_color(chip, C_PRIMARY, LV_PART_MAIN);
+    lv_obj_set_style_border_width(chip, 1, LV_PART_MAIN);
+    lv_obj_set_style_radius(chip, 12, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(chip, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(chip, LV_OBJ_FLAG_CLICKABLE);
+    g_ui.cam_chip = chip;
+    g_ui.cam_chip_lbl = mk_label(chip, "隐藏", F_CN12, C_TEXT, 0, 0, 48, LV_TEXT_ALIGN_CENTER);
+    lv_obj_center(g_ui.cam_chip_lbl);
+
+    /* —— 左列中部：学员信息卡（摄像头收起后露出） —— */
+    lv_obj_t *sc = mk_card(scr, 20, 106, 208, 108);
+    g_ui.stu_card = sc;
+    lv_obj_add_flag(sc, LV_OBJ_FLAG_HIDDEN);
+    char ini[8] = {0};
+    if (ui_load_student() && g_ui.stu.name[0]) {
+        const unsigned char *p = (const unsigned char *)g_ui.stu.name;
+        int len = (*p < 0x80) ? 1 : (((*p & 0xE0) == 0xC0) ? 2 : (((*p & 0xF0) == 0xE0) ? 3 : 4));
+        memcpy(ini, p, (size_t)len);
+    } else {
+        strcpy(ini, "学");
+    }
+    lv_obj_t *ava = lv_obj_create(sc);
+    lv_obj_set_pos(ava, 12, 10);
+    lv_obj_set_size(ava, 36, 36);
+    lv_obj_set_style_bg_color(ava, C_CARD2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(ava, C_PRIMARY, LV_PART_MAIN);
+    lv_obj_set_style_border_width(ava, 1, LV_PART_MAIN);
+    lv_obj_set_style_radius(ava, 18, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(ava, 0, LV_PART_MAIN);
+    lv_obj_clear_flag(ava, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *ava_l = mk_label(ava, ini, F_CN18, C_PRIMARY, 0, 0, 36, LV_TEXT_ALIGN_CENTER);
+    lv_obj_center(ava_l);
+    char s1[48], s2[48], s3[64];
+    if (g_ui.stu_ok) {
+        storage_summary_t sum;
+        storage_get_summary(g_ui.stu.id, &sum);
+        snprintf(s1, sizeof(s1), "%s", nn(g_ui.stu.name));
+        snprintf(s2, sizeof(s2), "%s · %s", g_ui.stu.id,
+                 g_ui.stu.license_type[0] ? g_ui.stu.license_type : "--");
+        if (sum.total_sessions > 0) {
+            snprintf(s3, sizeof(s3), "教练 %s · 训练 %d 次\n历史合格率 %.0f%%",
+                     g_ui.stu.coach[0] ? g_ui.stu.coach : "未分配",
+                     sum.total_sessions, sum.pass_rate * 100.0f);
+        } else {
+            snprintf(s3, sizeof(s3), "教练 %s · 训练 0 次\n历史合格率 --",
+                     g_ui.stu.coach[0] ? g_ui.stu.coach : "未分配");
+        }
+    } else {
+        snprintf(s1, sizeof(s1), "%s", login_buf[0] ? login_buf : "未登录");
+        snprintf(s2, sizeof(s2), "暂无档案");
+        snprintf(s3, sizeof(s3), "教练 -- · 训练 -- 次\n历史合格率 --");
+    }
+    mk_label(sc, s1, F_CN16, C_TEXT, 56, 8, 144, LV_TEXT_ALIGN_LEFT);
+    mk_label(sc, s2, F_CN12, C_MUTED, 56, 31, 144, LV_TEXT_ALIGN_LEFT);
+    lv_obj_t *l3 = mk_label(sc, s3, F_CN12, C_PRIMARY, 12, 58, 186, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_style_text_line_space(l3, 4, LV_PART_MAIN);
 
     /* —— 第一排仪表：车速 / 转速 / 实时扣分 —— */
     ui->screen_carTrain_slope_label_speedNum =
@@ -918,68 +1308,82 @@ void setup_scr_screen_carTrain_slope(lv_ui *ui)
     ui->screen_carTrain_slope_label_rightNum =
         mk_meter(scr, 588, 136, 192, 78, "右边距", "cm", "--", F_NUM35, C_WARN, 132);
 
-    /* —— 车身状态 2x2 —— */
-    lv_obj_t *body = mk_card(scr, 20, 222, 208, 62);
-    const char *bnames[4] = {"安全带 --", "手刹 --", "车门 --", "转向灯 --"};
-    for (int i = 0; i < 4; i++) {
-        g_ui.slope_body[i] = mk_label(body, bnames[i], F_CN12, C_MUTED,
-                                      (i % 2) ? 102 : 8, (i / 2) ? 32 : 10, 98,
-                                      LV_TEXT_ALIGN_LEFT);
-    }
-    anim_reg(body);
-
-    /* —— 阶段进度 —— */
-    lv_obj_t *ph = mk_card(scr, 236, 222, 544, 62);
-    mk_label(ph, "训练阶段", F_CN12, C_MUTED, 12, 20, 64, LV_TEXT_ALIGN_LEFT);
-    g_ui.slope_phase_label = mk_label(ph, "准备", F_CN16, C_PRIMARY, 78, 16, 96,
+    /* —— 默认视图 ①：训练阶段卡（诊断抽屉关闭时显示） —— */
+    lv_obj_t *ph = mk_card(scr, 236, 222, 544, 64);
+    g_ui.diag_main[0] = ph;
+    mk_label(ph, "训练阶段", F_CN12, C_MUTED, 14, 8, 80, LV_TEXT_ALIGN_LEFT);
+    g_ui.slope_phase_label = mk_label(ph, "准备", F_CN20, C_PRIMARY, 14, 28, 140,
                                       LV_TEXT_ALIGN_LEFT);
     const char *ph_names[5] = {"准备", "上坡", "停车", "起步", "完成"};
     for (int i = 0; i < 5; i++) {
         lv_obj_t *seg = lv_obj_create(ph);
-        lv_obj_set_pos(seg, 186 + i * 67, 11);
-        lv_obj_set_size(seg, 60, 24);
+        lv_obj_set_pos(seg, 154 + i * 62, 16);
+        lv_obj_set_size(seg, 56, 32);
         lv_obj_set_style_bg_color(seg, C_DISABLED, LV_PART_MAIN);
         lv_obj_set_style_border_width(seg, 0, LV_PART_MAIN);
-        lv_obj_set_style_radius(seg, 6, LV_PART_MAIN);
+        lv_obj_set_style_radius(seg, 8, LV_PART_MAIN);
         lv_obj_set_style_pad_all(seg, 0, LV_PART_MAIN);
+        lv_obj_clear_flag(seg, LV_OBJ_FLAG_SCROLLABLE);
         g_ui.slope_phase_bar[i] = seg;
-        lv_obj_t *t = mk_label(seg, ph_names[i], F_CN12, C_MUTED, 0, 0, 60,
+        lv_obj_t *t = mk_label(seg, ph_names[i], F_CN12, C_MUTED, 0, 0, 56,
                                LV_TEXT_ALIGN_CENTER);
         lv_obj_center(t);
     }
     anim_reg(ph);
 
-    /* —— 倒计时卡 —— */
-    lv_obj_t *cd = mk_card(scr, 20, 292, 200, 80);
-    mk_label(cd, "起步倒计时", F_CN12, C_MUTED, 12, 6, 100, LV_TEXT_ALIGN_LEFT);
+    /* —— 默认视图 ②：最近事件卡（大号单行，超出省略） —— */
+    lv_obj_t *evc = mk_card(scr, 236, 294, 544, 78);
+    g_ui.diag_main[1] = evc;
+    mk_label(evc, "最近事件", F_CN12, C_MUTED, 14, 8, 120, LV_TEXT_ALIGN_LEFT);
+    g_ui.slope_last_event = mk_label(evc, "待机 · 点击「开始训练」采集 CAN 数据",
+                                     F_CN16, C_MUTED, 14, 32, 514, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_long_mode(g_ui.slope_last_event, LV_LABEL_LONG_DOT);
+    anim_reg(evc);
+
+    /* —— 诊断抽屉（默认隐藏，点页眉「诊断」展开）：车身状态 + CAN/ISO-TP 链路 + 最近事件 —— */
+    lv_obj_t *dp = mk_card(scr, 236, 222, 544, 150);
+    g_ui.diag_panel = dp;
+    lv_obj_set_style_border_color(dp, C_PRIMARY, LV_PART_MAIN);
+    lv_obj_add_flag(dp, LV_OBJ_FLAG_HIDDEN);
+    mk_label(dp, "诊断面板 · 车身状态 / CAN-ISO-TP 链路", F_CN12, C_PRIMARY, 14, 8, 320,
+             LV_TEXT_ALIGN_LEFT);
+    const char *bnames[4] = {"安全带 --", "手刹 --", "车门 --", "转向灯 --"};
+    for (int i = 0; i < 4; i++) {
+        g_ui.slope_body[i] = mk_label(dp, bnames[i], F_CN14, C_MUTED,
+                                      (i % 2) ? 138 : 14, (i / 2) ? 82 : 48, 118,
+                                      LV_TEXT_ALIGN_LEFT);
+    }
+    lv_obj_t *vline = lv_obj_create(dp);
+    lv_obj_set_pos(vline, 262, 42);
+    lv_obj_set_size(vline, 2, 92);
+    lv_obj_set_style_bg_color(vline, C_BORDER, LV_PART_MAIN);
+    lv_obj_set_style_border_width(vline, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(vline, 0, LV_PART_MAIN);
+    g_ui.slope_proto = mk_label(dp, "CAN 未连接 · 等待 ECU 响应", F_CN14, C_FATAL,
+                                276, 46, 254, LV_TEXT_ALIGN_LEFT);
+    g_ui.slope_scene = mk_label(dp, "场景 -- · 相位 --", F_CN14, C_WARN,
+                                276, 76, 254, LV_TEXT_ALIGN_LEFT);
+    g_ui.diag_event = mk_label(dp, "最近事件：--", F_CN12, C_MUTED,
+                               276, 102, 254, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_long_mode(g_ui.diag_event, LV_LABEL_LONG_DOT);
+
+    /* —— 左列下部：起步倒计时卡（30 秒） —— */
+    lv_obj_t *cd = mk_card(scr, 20, 222, 208, 150);
+    mk_label(cd, "起步倒计时", F_CN14, C_MUTED, 14, 10, 120, LV_TEXT_ALIGN_LEFT);
     ui->screen_carTrain_slope_label_countDown =
-        mk_label(cd, "--", F_NUM35, C_TEXT, 10, 20, 120, LV_TEXT_ALIGN_LEFT);
+        mk_label(cd, "--", F_NUM50, C_TEXT, 14, 34, 140, LV_TEXT_ALIGN_LEFT);
+    mk_label(cd, "定点停车后 30 秒内完成起步", F_CN12, C_DIM, 14, 100, 184,
+             LV_TEXT_ALIGN_LEFT);
     ui->screen_carTrain_slope_bar_countDown = lv_bar_create(cd);
-    lv_obj_set_pos(ui->screen_carTrain_slope_bar_countDown, 12, 62);
-    lv_obj_set_size(ui->screen_carTrain_slope_bar_countDown, 176, 8);
+    lv_obj_set_pos(ui->screen_carTrain_slope_bar_countDown, 14, 126);
+    lv_obj_set_size(ui->screen_carTrain_slope_bar_countDown, 180, 10);
     lv_obj_set_style_bg_color(ui->screen_carTrain_slope_bar_countDown, C_DISABLED,
                               LV_PART_MAIN);
     lv_obj_set_style_bg_color(ui->screen_carTrain_slope_bar_countDown, C_PRIMARY,
                               LV_PART_INDICATOR);
-    lv_obj_set_style_radius(ui->screen_carTrain_slope_bar_countDown, 4, LV_PART_MAIN);
+    lv_obj_set_style_radius(ui->screen_carTrain_slope_bar_countDown, 5, LV_PART_MAIN);
     lv_bar_set_value(ui->screen_carTrain_slope_bar_countDown, 0, LV_ANIM_OFF);
     anim_reg(cd);
-
-    /* —— 协议/场景卡 —— */
-    lv_obj_t *proto = mk_card(scr, 228, 292, 260, 80);
-    mk_label(proto, "CAN / ISO-TP", F_CN12, C_PRIMARY, 12, 5, 160, LV_TEXT_ALIGN_LEFT);
-    g_ui.slope_proto = mk_label(proto, "等待数据...", F_CN12, C_MUTED,
-                                12, 24, 236, LV_TEXT_ALIGN_LEFT);
-    g_ui.slope_scene = mk_label(proto, "场景 --", F_CN12, C_WARN,
-                                12, 46, 236, LV_TEXT_ALIGN_LEFT);
-    anim_reg(proto);
-
-    /* —— 最近事件卡 —— */
-    lv_obj_t *evc = mk_card(scr, 496, 292, 284, 80);
-    mk_label(evc, "最近事件", F_CN12, C_MUTED, 12, 5, 120, LV_TEXT_ALIGN_LEFT);
-    g_ui.slope_last_event = mk_label(evc, "待机 · 点击「开始训练」采集 CAN 数据",
-                                     F_CN12, C_MUTED, 12, 26, 262, LV_TEXT_ALIGN_LEFT);
-    anim_reg(evc);
 
     /* —— 操作按钮 —— */
     ui->screen_carTrain_slope_btn_start =
@@ -1014,14 +1418,17 @@ void setup_scr_screen_carTrain_slope(lv_ui *ui)
                         slope_rules_cb, LV_EVENT_CLICKED, ui);
     lv_obj_add_event_cb(ui->screen_carTrain_slope_btn_back,
                         slope_back_cb, LV_EVENT_CLICKED, ui);
-    for (int i = 0; i < 5; i++) {
-        /* 按钮在 children 列表末尾，倒序登记使入场顺序自然 */
-        lv_obj_t *b = lv_obj_get_child(scr, lv_obj_get_child_cnt(scr) - 1 - i);
-        anim_reg(b);
-    }
+    /* 按钮显式登记入场动效（页面末尾还有提示文字，不能再按 children 倒序取） */
+    anim_reg(ui->screen_carTrain_slope_btn_start);
+    anim_reg(ui->screen_carTrain_slope_btn_stop);
+    anim_reg(ui->screen_carTrain_slope_btn_end);
+    anim_reg(ui->screen_carTrain_slope_btn_restart);
+    anim_reg(ui->screen_carTrain_slope_btn_back);
 
-    ui->screen_carTrain_slope_label_state =
-        mk_label(scr, "待机", F_CN14, C_MUTED, 600, 390, 120, LV_TEXT_ALIGN_RIGHT);
+    /* 底部操作提示条（已关闭 LVGL 自带性能/内存监视器，底栏整条可用） */
+    lv_obj_t *foot = mk_label(scr, "点摄像头画面可收起/展开 · 点右上「诊断」展开车身状态与 CAN/ISO-TP 链路",
+                              F_CN12, C_DIM, 20, 440, 760, LV_TEXT_ALIGN_CENTER);
+    ui->screen_carTrain_slope_label_state = NULL;   /* 状态统一显示在页眉徽标 + 阶段卡 */
     /* 旧图片字段置空，避免 custom_carTrain.c 旧逻辑误隐藏新标签 */
     ui->screen_carTrain_slope_img_safetyBelt = NULL;
     ui->screen_carTrain_slope_img_parkingBrake = NULL;
@@ -1076,10 +1483,10 @@ void setup_scr_screen_carTrain_score(lv_ui *ui)
 {
     lv_obj_t *scr = mk_screen(ui, &ui->screen_carTrain_score,
                               &ui->screen_carTrain_score_del);
-    header_set_num(mk_header(scr, "训练成绩评定", "已落库",
+    const score_result_t *r = carTrain_get_result();
+    header_set_num(mk_header(scr, "训练成绩评定", r ? "已落库" : "暂无记录",
                              &ui->screen_carTrain_score_label_num, NULL));
 
-    const score_result_t *r = carTrain_get_result();
     if (!r) {
         lv_obj_t *ec = mk_card(scr, 250, 150, 300, 170);
         mk_label(ec, "暂无成绩数据", F_CN24, C_MUTED, 0, 44, 284, LV_TEXT_ALIGN_CENTER);
@@ -1218,7 +1625,8 @@ void carTrain_ui_set_buttons(int mode)
     set_btn_enabled(ui->screen_carTrain_slope_btn_end, mode == 1 || mode == 2, C_FATAL);
     set_btn_label(ui->screen_carTrain_slope_btn_stop, mode == 2 ? "继续" : "暂停");
     lv_label_set_text(ui->screen_carTrain_slope_btn_start_label,
-                      mode == 1 ? "训练中" : (mode == 2 ? "已暂停" : "开始训练"));
+                      mode == 1 ? "训练中" : (mode == 2 ? "已暂停" :
+                                              (mode == 3 ? "已结束" : "开始训练")));
 }
 
 void carTrain_ui_set_state(const char *text, lv_color_t color)
@@ -1292,17 +1700,19 @@ void carTrain_ui_set_protocol(const Obd2_Data_t *obd)
     if (!obd || !obd->connected) {
         lv_label_set_text(g_ui.slope_proto, "CAN 未连接 · 等待 ECU 响应");
         lv_obj_set_style_text_color(g_ui.slope_proto, C_FATAL, LV_PART_MAIN);
-        if (g_ui.slope_scene) lv_label_set_text(g_ui.slope_scene, "场景 --");
+        if (g_ui.slope_scene) {
+            lv_label_set_text(g_ui.slope_scene, "场景 -- · 相位 --");
+            lv_obj_set_style_text_color(g_ui.slope_scene, C_MUTED, LV_PART_MAIN);
+        }
         return;
     }
-    lv_label_set_text_fmt(g_ui.slope_proto,
-                          "SF %u  FF %u  CF %u  FC %u",
+    lv_label_set_text_fmt(g_ui.slope_proto, "SF %u FF %u CF %u FC %u 多帧 %u",
                           (unsigned)obd->isotp_sf, (unsigned)obd->isotp_ff,
-                          (unsigned)obd->isotp_cf, (unsigned)obd->isotp_fc);
+                          (unsigned)obd->isotp_cf, (unsigned)obd->isotp_fc,
+                          (unsigned)obd->isotp_multiframe_ok);
     lv_obj_set_style_text_color(g_ui.slope_proto, C_TEXT, LV_PART_MAIN);
     if (g_ui.slope_scene) {
-        lv_label_set_text_fmt(g_ui.slope_scene, "多帧 %u · 场景 %s · P%02d",
-                              (unsigned)obd->isotp_multiframe_ok,
+        lv_label_set_text_fmt(g_ui.slope_scene, "场景 %s · 相位 P%02d",
                               obd->scenario == 2 ? "B_VIOL" : "A_PASS",
                               obd->phase);
         lv_obj_set_style_text_color(g_ui.slope_scene,
@@ -1313,8 +1723,17 @@ void carTrain_ui_set_protocol(const Obd2_Data_t *obd)
 
 void carTrain_ui_set_last_event(const char *text, bool warn)
 {
-    if (!g_ui.slope_last_event || !text) return;
-    lv_label_set_text(g_ui.slope_last_event, text);
-    lv_obj_set_style_text_color(g_ui.slope_last_event,
-                                warn ? C_FATAL : C_WARN, LV_PART_MAIN);
+    if (!text) return;
+    if (g_ui.slope_last_event) {
+        lv_label_set_text(g_ui.slope_last_event, text);
+        lv_obj_set_style_text_color(g_ui.slope_last_event,
+                                    warn ? C_FATAL : C_WARN, LV_PART_MAIN);
+    }
+    if (g_ui.diag_event) {
+        char line[128];
+        snprintf(line, sizeof(line), "最近：%s", text);
+        lv_label_set_text(g_ui.diag_event, line);
+        lv_obj_set_style_text_color(g_ui.diag_event,
+                                    warn ? C_FATAL : C_WARN, LV_PART_MAIN);
+    }
 }

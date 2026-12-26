@@ -28,6 +28,12 @@
 #include <time.h>
 
 /* ========== 全局状态 ========== */
+/* 定时器句柄独立保存：g_carTrain 会在 deinit 里整体 memset，若把 lv_timer_t* 放在
+ * 结构体里会丢失句柄 → 每次进入训练页重复 create，导致多次训练时旧定时器仍在跑、
+ * 50ms 内重复喂评分引擎。这里改为「只创建一次 + deinit 时真正删除」。 */
+static lv_timer_t *g_train_timer = NULL;
+static lv_timer_t *g_countdown_timer = NULL;
+
 static struct {
     lv_ui          *ui;
     lv_timer_t     *timer;           /* 50ms 刷新定时器 */
@@ -288,12 +294,13 @@ void carTrain_slope_init(lv_ui *ui)
     /* 3.5 订阅 0x362 剧本完成信号，跑完自动结束训练并落库 */
     ipc_obd2_set_scene_done_cb(on_scene_done, NULL);
 
-    /* 4. 创建 50ms 刷新定时器（先暂停，训练开始后再启动） */
-    g_carTrain.timer = lv_timer_create(carTrain_timer_cb, 50, NULL);
+    /* 4. 创建 50ms 刷新定时器（先暂停，训练开始后再启动；只创建一次） */
+    if (!g_train_timer) g_train_timer = lv_timer_create(carTrain_timer_cb, 50, NULL);
+    g_carTrain.timer = g_train_timer;
     lv_timer_pause(g_carTrain.timer);
 
-    /* 5. 倒计时定时器（1Hz，独立于刷新） */
-    lv_timer_create(countdown_timer_cb, 1000, NULL);
+    /* 5. 倒计时定时器（1Hz，独立于刷新；只创建一次） */
+    if (!g_countdown_timer) g_countdown_timer = lv_timer_create(countdown_timer_cb, 1000, NULL);
 
     /* 6. 初始化 V4L2 摄像头（进入 slope 即启动 camera_service 进程） */
     if (ui->screen_carTrain_slope_canvas_cam) {
@@ -371,6 +378,11 @@ void carTrain_pause_training(void)
     printf("[carTrain] training %s\n", g_carTrain.paused ? "paused" : "resumed");
 
     carTrain_ui_set_buttons(g_carTrain.paused ? 2 : 1);
+}
+
+int carTrain_is_running(void)
+{
+    return g_carTrain.training ? 1 : 0;
 }
 
 void carTrain_end_training(void)
@@ -462,10 +474,10 @@ void carTrain_slope_deinit(void)
 {
     printf("[carTrain] slope deinit\n");
 
-    /* 停止训练定时器 */
-    if (g_carTrain.timer) {
-        lv_timer_pause(g_carTrain.timer);
-    }
+    /* 停止训练定时器（句柄独立保存，这里真正删除，防止重复进入页面后残留） */
+    if (g_train_timer) { lv_timer_del(g_train_timer); g_train_timer = NULL; }
+    if (g_countdown_timer) { lv_timer_del(g_countdown_timer); g_countdown_timer = NULL; }
+    g_carTrain.timer = NULL;
 
     /* 停止并销毁 V4L2 摄像头 → 内部会调用 svc_stop("camera") */
     if (g_carTrain.cam) {
