@@ -51,7 +51,7 @@ def parse_steps(scene):
 def uwb_excitation(scene, t_ms, total_ms):
     """UWB/MPU 同步激励：前距收敛到停车点、坡度恒 8°、B 场景制造后溜。"""
     frac = t_ms / float(total_ms) if total_ms else 0.0
-    target = 8.0 if scene == "A" else 55.0     # A 合格停车点 / B 超出 50cm
+    target = 55.0 if scene == "B" else 8.0     # 仅 B 超出 50cm；A/C~G 都停在 8cm 合格点
     # 前 60% 时间从 150cm 线性收敛，之后保持
     dist = 150.0 + (target - 150.0) * min(frac / 0.35, 1.0)  # 停车前收敛到位
     pitch = 8.0                                  # > uphill_pitch_deg(5°)
@@ -105,7 +105,7 @@ def build(scene):
 
 def main():
     os.makedirs(OUTDIR, exist_ok=True)
-    for scene in ("A", "B"):
+    for scene in ("A", "B", "C", "D", "E", "F", "G"):
         rows = build(scene)
         p = os.path.join(OUTDIR, "replay_%s.csv" % scene)
         with open(p, "w", encoding="utf-8", newline="\n") as f:

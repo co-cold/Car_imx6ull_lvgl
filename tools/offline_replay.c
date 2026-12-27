@@ -81,19 +81,32 @@ static int parse_row(const char *line, Fusion_Data_t *d)
     d->pitch_deg           = pitch;
     d->scenario            = g_scene_id;
     d->scenario_done       = done;
-    d->violation_mask      = (g_scene_id == 2) ? 0xEF : 0x00;
+    /* 0x362.D4 违规位图（与 STM32 g_scenes 一致） */
+    switch (g_scene_id) {
+    case 1:  d->violation_mask = 0x00; break;  /* A 合格 */
+    case 2:  d->violation_mask = 0xEF; break;  /* B 综合违规 */
+    case 3:  d->violation_mask = 0x03; break;  /* C 未系带+车门 */
+    case 4:  d->violation_mask = 0x44; break;  /* D 停车违规 */
+    case 5:  d->violation_mask = 0x20; break;  /* E 熄火 */
+    case 6:  d->violation_mask = 0x88; break;  /* F 起步违规 */
+    case 7:  d->violation_mask = 0x85; break;  /* G 组合违规 */
+    default: d->violation_mask = 0x00; break;
+    }
     return 0;
 }
 
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s <A|B> <replay.csv>\n", argv[0]);
+        fprintf(stderr, "usage: %s <A|B|C|D|E|F|G> <replay.csv>\n", argv[0]);
         return 1;
     }
     const char *scene = argv[1];
     const char *csv   = argv[2];
-    g_scene_id = (scene[0] == 'B' || scene[0] == 'b') ? 2 : 1;
+    /* 场景字母 A~G → 场景编号 1..7（与 0x362.D0 一致） */
+    g_scene_id = (scene[0] >= 'a' && scene[0] <= 'g') ? (scene[0] - 'a' + 1)
+                                                       : (scene[0] - 'A' + 1);
+    if (g_scene_id < 1 || g_scene_id > 7) g_scene_id = 1;
 
     FILE *f = fopen(csv, "r");
     if (!f) { perror("open replay csv"); return 1; }
