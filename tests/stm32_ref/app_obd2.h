@@ -63,6 +63,8 @@ uint8_t     Obd2_GetPhaseCount(void);         /* 总阶段数 */
 uint8_t     Obd2_IsScenarioDone(void);        /* 剧本是否单次跑完 */
 uint8_t     Obd2_GetViolationMask(void);      /* 0x362.D4 违规位图 */
 const char *Obd2_GetPhaseName(void);          /* 当前阶段英文名（OLED 显示） */
+uint32_t    Obd2_GetSceneTotalMs(void);       /* 当前场景总时长 ms（恒 30000） */
+uint32_t    Obd2_GetSceneElapsedMs(void);     /* 当前场景已播放时长 ms（OLED 进度条） */
 void        Obd2_ResetScenario(void);         /* 复位当前场景到阶段 0 */
 
 /* 无按键演示模式：A~G 场景自动循环（默认关闭=单次，板端 0x363 选组/复位） */

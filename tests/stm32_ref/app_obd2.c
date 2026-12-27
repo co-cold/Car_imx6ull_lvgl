@@ -621,6 +621,28 @@ const char *Obd2_GetPhaseName(void)
     return sc->steps[p].name;
 }
 
+/* 场景总时长 / 已播放时长（ms）：供 OLED 场景进度页画进度条与剩余秒 */
+uint32_t Obd2_GetSceneTotalMs(void)
+{
+    const scene_t *sc = &g_scenes[g_scene_idx];
+    uint32_t t = 0;
+    uint8_t i;
+    for (i = 0; i < sc->count; i++) t += sc->steps[i].dur_ms;
+    return t;
+}
+
+uint32_t Obd2_GetSceneElapsedMs(void)
+{
+    const scene_t *sc = &g_scenes[g_scene_idx];
+    uint32_t t = 0;
+    uint8_t i;
+    for (i = 0; i < g_phase && i < sc->count; i++) t += sc->steps[i].dur_ms;
+    if (g_phase < sc->count) {
+        t += g_done ? sc->steps[g_phase].dur_ms : g_phase_ms;
+    }
+    return t;
+}
+
 void Obd2_ResetScenario(void)
 {
     Obd2_SetScenario(g_scene_idx);
