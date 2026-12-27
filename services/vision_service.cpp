@@ -2,8 +2,11 @@
  * vision_service.cpp — CAM 车边距识别服务（OpenCV 4.5.5，ARM 静态链接）
  *
  * 安装模型（论文“相机安装与测距模型”一节）：
- *   摄像头刚性固定在车身右侧，镜头朝右外侧、向下俯仰 pitch 角（默认 20°），
- *   安装高度 H（默认 30cm，可配）。假设无横滚、无偏航，镜头为针孔模型，
+ *   默认：摄像头固定在车右后视镜下方，镜头垂直向下看地面（pitch=90°，俯视/天底视角），
+ *   安装高度 H 默认 1.10m；画面中心列对应车身右侧参考面（off=0），
+ *   画面上方 = 车头方向，画面右侧 = 车身右侧（外侧），边线在画面中近似竖直。
+ *   同时保留前倾侧视模型（pitch<88°，如 --pitch 20 --h 0.30 --off 0.05 --roiy0 96），
+ *   用于旧侧视数据/论文对比。假设无横滚、无偏航，镜头为针孔模型，
  *   内参 fx=fy=f（默认 554 px，对应 640 宽 60° 水平视场）、光心 (cx,cy)=(320,240)。
  *
  * 处理流程（每步都可单独写进论文）：
@@ -15,6 +18,12 @@
  *   步骤 6  边线评分与聚类：score = 长度 × 倾斜权重；取最优线，并把参考行交点相近
  *           的候选线按评分加权平均 → 抑制双边缘/噪声抖动
  *   步骤 7  单目地面投影测距（核心）：
+ *           【俯视 pitch≥88°】地面平面与像平面平行，直接线性换算：
+ *              X = (u-cx)/fx · H    （垂直于车身方向的横向坐标，向右/车外侧为正）
+ *              Z = (cy-v)/fy · H    （沿车头方向）
+ *           像素→地面为等比缩放（H/f 米/像素），无透视畸变；对边线采样点 PCA 拟合，
+ *           相机正下方地面点 (0,0) 到直线的带符号垂距 d 即车边距（+off 修正）。
+ *           【前倾侧视 pitch<88°】原有针孔+俯仰模型：
  *           像素 (u,v) → 归一化像平面 (xc,yc) = ((u-cx)/fx, (v-cy)/fy)
  *           相机坐标射线 = (xc, yc, 1)；绕 X 轴俯仰 θ 后得到地面系方向：
  *              dX = xc
@@ -31,7 +40,7 @@
  *   ./vision_service                                       常驻服务：读 /lvgl_camera_frame，
  *                                                          结果写 /lvgl_vision_result
  * 可调参数：
- *   检测：--k --x0 --yref --roiy0 --minang --minlen
+ *   检测：--k --x0 --yref --roiy0 --minang --minlen --minw
  *   测距：--fx --fy --cx --cy --h(米) --pitch(度) --off(米)
  *   环境变量：VISION_K/VISION_X0/VISION_YREF/VISION_ROIY0/VISION_FX/VISION_FY/
  *             VISION_H/VISION_PITCH/VISION_OFF
@@ -82,20 +91,21 @@ struct VisionParams {
     int   width     = 640;
     int   height    = 480;
     /* --- 检测参数 --- */
-    int   roi_y0    = 96;       /* ROI 顶部行：以上区域（远处/背景/地平线上方）不参与检测 */
-    int   y_ref     = 384;      /* 参考行：仅用于可视化交点与候选聚类 */
-    int   x0        = 96;       /* 车身参考列：仅用于叠加图显示 */
+    int   roi_y0    = 0;        /* ROI 顶部行：俯视安装时无用；前倾侧视模式默认 96 */
+    int   y_ref     = 240;      /* 参考行：仅用于可视化交点与候选聚类（侧视模式默认 384） */
+    int   x0        = 320;      /* 车身参考列：仅用于叠加图显示（俯视=画面中心列） */
     float cm_per_px = 0.50f;    /* 旧像素标定系数：仅保留兼容，不再参与车边距计算 */
     int   min_len   = 30;       /* 半分辨率下最短线段 px（原图 2 倍） */
+    int   min_w     = 10;       /* 连通域最小带宽 px（半分辨率）：排除细高光/轮辐；侧视模式默认 16 */
     int   min_ang   = 22;       /* 与水平线最小夹角（度）：滤掉近水平的阴影/横纹 */
-    /* --- 相机安装 / 单目测距参数（论文标定项） --- */
+    /* --- 相机安装 / 单目测距参数（论文标定项，默认按右后视镜垂直向下安装） --- */
     float fx        = 554.0f;   /* 焦距 px（640宽、60°水平视场；竖直方向同值，像元近似正方） */
     float fy        = 554.0f;
     int   cx        = 320;      /* 光心 */
     int   cy        = 240;
-    float cam_h     = 0.30f;    /* 安装高度 H：镜头相对地面，单位 m */
-    float pitch_deg = 20.0f;    /* 俯仰角 θ：镜头朝下，单位度 */
-    float cam_off   = 0.05f;    /* 镜头外移量：镜头相对车身右侧面的横向外移，单位 m */
+    float cam_h     = 1.10f;    /* 安装高度 H：镜头相对地面，单位 m（右后视镜离地约 1.1m） */
+    float pitch_deg = 90.0f;    /* 俯仰角 θ：90°=镜头垂直向下（俯视）；<88° 为前倾侧视 */
+    float cam_off   = 0.0f;     /* 车身右侧参考面相对镜头正下方的横移：参考面在右为正、在左为负 */
 };
 
 struct VisionDet {
@@ -114,6 +124,16 @@ struct VisionDet {
 /* 像素 (u,v) → 地面坐标 (X,Z)，单位 m；返回 false 表示该点在地平线以上/超出有效范围 */
 static bool ground_project(const VisionParams &p, double u, double v, double *X, double *Z)
 {
+    /* 俯视模式（镜头垂直向下，pitch≈90°）：像平面与地面平行，线性换算；
+     * 注意此时 (0,0) 是镜头正下方，Z 不再是"镜头前方距离"，不能用旧的地平线判据 */
+    if (p.pitch_deg >= 88.0) {
+        const double Xw = ((u - (double)p.cx) / (double)p.fx) * (double)p.cam_h;
+        const double Zw = (((double)p.cy - v) / (double)p.fy) * (double)p.cam_h;
+        if (std::fabs(Xw) > 3.0 || std::fabs(Zw) > 3.0) return false;
+        *X = Xw; *Z = Zw;
+        return true;
+    }
+
     const double th = (double)p.pitch_deg * CV_PI / 180.0;
     const double c = std::cos(th), s = std::sin(th);
     const double xc = (u - (double)p.cx) / (double)p.fx;
@@ -225,7 +245,7 @@ static float seg_ridge(const cv::Mat &g, const cv::Vec4i &l, int ry0)
  *   2) 差值 > 18 判为"比周围亮"的候选像素（白/黄标线）；ROI 以上清零
  *   3) 3x3 闭运算连接断点 → 连通域统计（面积、外接框）
  *   4) 对每个面积足够大的连通域：像素坐标 PCA(cv::fitLine) → 主方向/长度 L/带宽 W/倾角
- *   5) 过滤：带宽 W ≥ 16（半分辨率 px，排除细高光/轮辐边缘）、长度 L ≥ 30、倾角 ≥ min_ang
+ *   5) 过滤：带宽 W ≥ min_w（半分辨率 px，默认 10，排除细高光/轮辐边缘）、长度 L ≥ min_len、倾角 ≥ min_ang
  *   6) 评分 = L × 倾斜权重 × 填充率；取最高分的连通域作为边线（端点即其主轴两端点）
  * 与 Hough 方案相比：不依赖梯度强弱，轮毂/车体/阴影等"亮-暗阶跃"不再抢分；掩码自带带宽约束。
  */
@@ -286,7 +306,7 @@ static bool detect_mark_comp(const cv::Mat &gray_small, const VisionParams &p, V
         double L = pmax - pmin, W = qmax - qmin;
         double ang = std::atan2(std::fabs(vy), std::fabs(vx)) * 180.0 / CV_PI;
         if (ang > 90.0) ang = 180.0 - ang;
-        if (W < 16.0 || L < 30.0 || ang < (double)p.min_ang) continue;
+        if (W < (double)p.min_w || L < (double)p.min_len || ang < (double)p.min_ang) continue;
 
         double fill = (double)area / std::max(L * W, 1.0);
         if (fill > 1.0) fill = 1.0;
@@ -309,13 +329,18 @@ static bool detect_mark_comp(const cv::Mat &gray_small, const VisionParams &p, V
     out->x1 = (int)std::lround(ax * k); out->y1 = (int)std::lround(ay * k);
     out->x2 = (int)std::lround(bx * k); out->y2 = (int)std::lround(by * k);
     out->yr = p.y_ref;
-    if (std::fabs(by - ay) > 1e-3) {
-        double xr = ax + (double)(p.y_ref - ay) * (bx - ax) / (by - ay);
-        if (xr < 0) xr = 0;
-        if (xr > (double)p.width - 1) xr = (double)p.width - 1;
-        out->xr = (int)std::lround(xr);
-    } else {
-        out->xr = (int)std::lround(0.5 * (ax + bx));
+    /* 参考行交点：用全分辨率端点（x1,y1)-(x2,y2) 与全分辨率 y_ref 求交，
+     * 不能把半分辨率端点坐标直接和全分辨率 y_ref 混用（否则叠加图/UI 十字标会偏） */
+    {
+        const double fx1 = out->x1, fy1 = out->y1, fx2 = out->x2, fy2 = out->y2;
+        if (std::fabs(fy2 - fy1) > 1e-3) {
+            double xr = fx1 + ((double)p.y_ref - fy1) * (fx2 - fx1) / (fy2 - fy1);
+            if (xr < 0) xr = 0;
+            if (xr > (double)p.width - 1) xr = (double)p.width - 1;
+            out->xr = (int)std::lround(xr);
+        } else {
+            out->xr = (int)std::lround(0.5 * (fx1 + fx2));
+        }
     }
     out->score = (float)best_score;
     (void)best_w; (void)best_ang; (void)best_fill;
@@ -465,13 +490,25 @@ static VisionDet vision_detect(const cv::Mat &bgr, const VisionParams &p)
 /* 叠加可视化（测试/调参用） */
 static void vision_draw(cv::Mat &img, const VisionDet &det, const VisionParams &p)
 {
-    /* 地平线（灰）与参考行（蓝） */
-    double th = (double)p.pitch_deg * CV_PI / 180.0;
-    int v_h = (int)std::lround((double)p.cy - (double)p.fy * std::tan(th));
-    cv::line(img, cv::Point(0, v_h), cv::Point(img.cols - 1, v_h),
-             cv::Scalar(160, 160, 160), 1);
-    cv::line(img, cv::Point(0, p.y_ref), cv::Point(img.cols - 1, p.y_ref),
-             cv::Scalar(255, 160, 0), 1);
+    const bool nadir = (p.pitch_deg >= 88.0);
+    if (nadir) {
+        /* 俯视：画车身右侧参考竖线（X = cam_off 的地面投影列）与参考行 */
+        double x_side = (double)p.cx + (double)p.cam_off * (double)p.fx / std::max(1e-6, (double)p.cam_h);
+        int u_side = (int)std::lround(x_side);
+        if (u_side >= 0 && u_side < img.cols)
+            cv::line(img, cv::Point(u_side, 0), cv::Point(u_side, img.rows - 1),
+                     cv::Scalar(255, 160, 0), 1);
+        cv::line(img, cv::Point(0, p.y_ref), cv::Point(img.cols - 1, p.y_ref),
+                 cv::Scalar(255, 160, 0), 1);
+    } else {
+        /* 地平线（灰）与参考行（蓝） */
+        double th = (double)p.pitch_deg * CV_PI / 180.0;
+        int v_h = (int)std::lround((double)p.cy - (double)p.fy * std::tan(th));
+        cv::line(img, cv::Point(0, v_h), cv::Point(img.cols - 1, v_h),
+                 cv::Scalar(160, 160, 160), 1);
+        cv::line(img, cv::Point(0, p.y_ref), cv::Point(img.cols - 1, p.y_ref),
+                 cv::Scalar(255, 160, 0), 1);
+    }
     if (det.valid) {
         cv::line(img, cv::Point(det.x1, det.y1), cv::Point(det.x2, det.y2),
                  cv::Scalar(0, 255, 0), 2);
@@ -493,7 +530,8 @@ static void vision_draw(cv::Mat &img, const VisionDet &det, const VisionParams &
     if (txt2[0])
         cv::putText(img, txt2, cv::Point(12, 54), cv::FONT_HERSHEY_SIMPLEX, 0.55,
                     cv::Scalar(0, 255, 0), 1);
-    cv::putText(img, "green=edge  gray=horizon  blue=y_ref", cv::Point(12, img.rows - 12),
+    cv::putText(img, nadir ? "green=edge  blue=side ref & y_ref" : "green=edge  gray=horizon  blue=y_ref",
+                cv::Point(12, img.rows - 12),
                 cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(255, 255, 255), 1);
 }
 
@@ -661,16 +699,18 @@ int main(int argc, char **argv)
 {
     const char *image = NULL, *out = NULL;
     VisionParams p;
+    bool x0_set = false, yref_set = false, roiy0_set = false, minw_set = false;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--image") && i + 1 < argc)       image = argv[++i];
         else if (!strcmp(argv[i], "--out") && i + 1 < argc)    out = argv[++i];
         else if (!strcmp(argv[i], "--k") && i + 1 < argc)      p.cm_per_px = (float)atof(argv[++i]);
-        else if (!strcmp(argv[i], "--x0") && i + 1 < argc)     p.x0 = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--yref") && i + 1 < argc)   p.y_ref = atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--roiy0") && i + 1 < argc)  p.roi_y0 = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--x0") && i + 1 < argc)     { p.x0 = atoi(argv[++i]); x0_set = true; }
+        else if (!strcmp(argv[i], "--yref") && i + 1 < argc)   { p.y_ref = atoi(argv[++i]); yref_set = true; }
+        else if (!strcmp(argv[i], "--roiy0") && i + 1 < argc)  { p.roi_y0 = atoi(argv[++i]); roiy0_set = true; }
         else if (!strcmp(argv[i], "--minang") && i + 1 < argc) p.min_ang = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--minlen") && i + 1 < argc) p.min_len = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--minw") && i + 1 < argc)   { p.min_w = atoi(argv[++i]); minw_set = true; }
         else if (!strcmp(argv[i], "--fx") && i + 1 < argc)     p.fx = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--fy") && i + 1 < argc)     p.fy = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--cx") && i + 1 < argc)     p.cx = atoi(argv[++i]);
@@ -682,14 +722,22 @@ int main(int argc, char **argv)
 
     /* 环境变量覆盖（便于不改代码调标定） */
     if (getenv("VISION_K"))     p.cm_per_px = (float)atof(getenv("VISION_K"));
-    if (getenv("VISION_X0"))    p.x0        = atoi(getenv("VISION_X0"));
-    if (getenv("VISION_YREF"))  p.y_ref     = atoi(getenv("VISION_YREF"));
-    if (getenv("VISION_ROIY0")) p.roi_y0    = atoi(getenv("VISION_ROIY0"));
+    if (getenv("VISION_X0"))    { p.x0        = atoi(getenv("VISION_X0"));    x0_set = true; }
+    if (getenv("VISION_YREF"))  { p.y_ref     = atoi(getenv("VISION_YREF"));  yref_set = true; }
+    if (getenv("VISION_ROIY0")) { p.roi_y0    = atoi(getenv("VISION_ROIY0")); roiy0_set = true; }
     if (getenv("VISION_FX"))    p.fx        = (float)atof(getenv("VISION_FX"));
     if (getenv("VISION_FY"))    p.fy        = (float)atof(getenv("VISION_FY"));
     if (getenv("VISION_H"))     p.cam_h     = (float)atof(getenv("VISION_H"));
     if (getenv("VISION_PITCH")) p.pitch_deg = (float)atof(getenv("VISION_PITCH"));
     if (getenv("VISION_OFF"))   p.cam_off   = (float)atof(getenv("VISION_OFF"));
+
+    /* 前倾侧视模式（pitch<88°）沿用旧默认 ROI/参考行/参考列，保证旧数据回归结果不变 */
+    if (p.pitch_deg < 88.0) {
+        if (!roiy0_set) p.roi_y0 = 96;
+        if (!yref_set)  p.y_ref  = 384;
+        if (!x0_set)    p.x0     = 96;
+        if (!minw_set)  p.min_w  = 16;
+    }
 
     if (image) return run_image(image, out, p);
     return run_service(p);
