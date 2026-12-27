@@ -5,16 +5,17 @@
 #include <stdio.h>
 
 /*
- * app_obd2.c — OBD-II 模拟器（ISO 15765-4 / ISO-TP + SAE J1979 + 双场景剧本）
+ * app_obd2.c — OBD-II 模拟器（ISO 15765-4 / ISO-TP + SAE J1979 + 7 组场景剧本）
  *
  * 本次补齐：
  *   1) ISO 15765-2 (ISO-TP) 完整四种 N_PCI：SF / FF / CF / FC，
  *      接收侧多帧重组 + 流控应答，发送侧长响应（Mode 09 VIN）分段发送；
  *   2) SAE J1979 编码严格对齐板端解析（修了 rpm 与 throttle 两处历史错配）；
- *   3) PASS / VIOLATION 两套单次剧本 + 0x362 场景帧（完成标志给板端落库用）；
+ *   3) A~G 七套单次剧本 + 0x362 场景帧（完成标志给板端落库用）；
+ *      0x363.D1 选组（0..6 指定场景，0xFF 随机）；
  *   4) 统一 door_closed 语义，剧本跑完停在 FINISH 不再无限循环；
  *   5) 场景数据与板端 sim_sensor.c 的 30s 模拟传感器曲线（前距/坡度）逐段时间对齐，
- *      默认单次运行（不自动循环），由板端 0x363(0x01) 复位重跑。
+ *      默认单次运行（不自动循环），由板端 0x363(D0=0x01, D1=场景号) 选组并复位重跑。
  */
 
 /* 单次运行：跑完停在 FINISH（done=1）等板端 0x363 复位，不再自动循环切换 A/B。
@@ -79,6 +80,57 @@ static const scene_step_t g_scene_violation[] = {
   { 4000, OBD2_GEAR_D,  0,0,0,0,0, 35, 15, 2000,1, "B5_BAD_START"}, /* 26-30s 错档、无转向灯、DTC */
 };
 
+/* ---- 场景 C：仅未系带 + 车门开（R01/R02），其余流程全部规范（30s，对齐 sim 曲线） ---- */
+static const scene_step_t g_scene_no_seatbelt[] = {
+  { 8000, OBD2_GEAR_D1, 0,0,0,0,1, 35, 15, 2200,0, "C0_UPHILL"   }, /* 0-8s   未系带+车门开 */
+  { 8000, OBD2_GEAR_D1, 0,0,0,0,1, 15,  0, 1200,0, "C1_CREEP"    }, /* 8-16s  坡顶减速 15→0 */
+  { 6000, OBD2_GEAR_N,  1,1,0,0,1,  0,  0,  800,0, "C2_STOP"     }, /* 16-22s 规范停车：N 挡+手刹 */
+  { 4000, OBD2_GEAR_N,  1,1,0,0,1,  0,  0,  800,0, "C3_READY"    }, /* 22-26s 准备起步 */
+  { 4000, OBD2_GEAR_D1, 0,0,0,0,1, 35, 15, 2000,0, "C4_START"    }, /* 26-30s 规范起步：1 挡+左转灯 */
+};
+/* 预期：R01 未系安全带(不合格) + R02 车门未关(不合格) → 0 分；无其他扣分 */
+
+/* ---- 场景 D：仅停车未挂空挡 / 未拉手刹（R10/R15），其余规范 ---- */
+static const scene_step_t g_scene_bad_park[] = {
+  { 8000, OBD2_GEAR_D1, 0,0,1,1,1, 35, 15, 2200,0, "D0_UPHILL"   }, /* 0-8s   上坡规范 */
+  { 8000, OBD2_GEAR_D1, 0,0,1,1,1, 15,  0, 1200,0, "D1_CREEP"    }, /* 8-16s  减速到 0 */
+  { 6000, OBD2_GEAR_D1, 1,0,1,1,1,  0,  0,  800,0, "D2_BAD_STOP" }, /* 16-22s 停稳但保持 D1 挡、不拉手刹 */
+  { 4000, OBD2_GEAR_D1, 1,0,1,1,1,  0,  0,  800,0, "D3_READY"    }, /* 22-26s 仍 D1 挡、手刹未拉 */
+  { 4000, OBD2_GEAR_D1, 0,0,1,1,1, 35, 15, 2000,0, "D4_START"    }, /* 26-30s 规范起步（1 挡+左转灯） */
+};
+/* 预期：R10 停车未拉手刹(-10) + R15 停车未挂空挡(-10) → 80 分仍合格（扣分不致命） */
+
+/* ---- 场景 E：仅熄火（R13），其余规范 ---- */
+static const scene_step_t g_scene_stall[] = {
+  { 8000, OBD2_GEAR_D1, 0,0,1,1,1, 35, 15, 2200,0, "E0_UPHILL"   }, /* 0-8s   上坡规范 */
+  { 8000, OBD2_GEAR_D1, 0,0,1,1,1, 15,  0, 1200,0, "E1_CREEP"    }, /* 8-16s  减速到 0 */
+  { 4000, OBD2_GEAR_N,  1,1,1,1,1,  0,  0,  800,0, "E2_STOP"     }, /* 16-20s 规范停车 N+手刹 */
+  { 2000, OBD2_GEAR_N,  1,1,1,1,1,  0,  0,    0,1, "E3_STALL"    }, /* 20-22s 熄火：rpm 瞬降 0 */
+  { 4000, OBD2_GEAR_N,  1,1,1,1,1,  0,  0,    0,1, "E4_STALL_HOLD" }, /* 22-26s 熄火保持 */
+  { 4000, OBD2_GEAR_D1, 0,0,1,1,1, 35, 15, 2000,0, "E5_RESTART"  }, /* 26-30s 重新起步（故障灯灭） */
+};
+/* 预期：R13 熄火(-10) → 90 分合格 */
+
+/* ---- 场景 F：仅起步错档 + 未开左转向灯（R11/R16），其余规范 ---- */
+static const scene_step_t g_scene_bad_start[] = {
+  { 8000, OBD2_GEAR_D1, 0,0,1,1,0, 35, 15, 2200,0, "F0_UPHILL"   }, /* 0-8s   上坡（全程不开转向灯） */
+  { 8000, OBD2_GEAR_D1, 0,0,1,1,0, 15,  0, 1200,0, "F1_CREEP"    }, /* 8-16s  减速到 0 */
+  { 6000, OBD2_GEAR_N,  1,1,1,1,0,  0,  0,  800,0, "F2_STOP"     }, /* 16-22s 规范停车 */
+  { 4000, OBD2_GEAR_N,  1,1,1,1,0,  0,  0,  800,0, "F3_READY"    }, /* 22-26s 准备起步 */
+  { 4000, OBD2_GEAR_D,  0,0,1,1,0, 35, 15, 2000,0, "F4_BAD_START"}, /* 26-30s 错挂 D 挡起步、转向灯未开 */
+};
+/* 预期：R11 起步未开左转向灯(-10) + R16 起步档位不正确(-10) → 80 分合格 */
+
+/* ---- 场景 G：组合违规（未系带 R01 + 停车未拉手刹 R10 + 错档起步 R16） ---- */
+static const scene_step_t g_scene_mixed[] = {
+  { 8000, OBD2_GEAR_D1, 0,0,0,1,1, 35, 15, 2200,0, "G0_UPHILL"   }, /* 0-8s   未系带（车门已关） */
+  { 8000, OBD2_GEAR_D1, 0,0,0,1,1, 15,  0, 1200,0, "G1_CREEP"    }, /* 8-16s  减速到 0 */
+  { 6000, OBD2_GEAR_N,  1,0,0,1,1,  0,  0,  800,0, "G2_BAD_STOP" }, /* 16-22s 空挡正确，但未拉手刹 */
+  { 4000, OBD2_GEAR_N,  1,0,0,1,1,  0,  0,  800,0, "G3_READY"    }, /* 22-26s 仍不拉手刹 */
+  { 4000, OBD2_GEAR_D,  0,0,0,1,1, 35, 15, 2000,0, "G4_BAD_START"}, /* 26-30s 错挂 D 挡起步（左转灯已开） */
+};
+/* 预期：R01 未系安全带(不合格) + R10(-10) + R16(-10) → 0 分不合格 */
+
 typedef struct {
     const scene_step_t *steps;
     uint8_t  count;
@@ -87,15 +139,29 @@ typedef struct {
     const char *title;
 } scene_t;
 
+#define SCENE_ENTRY(arr, id, mask, title) \
+    { arr, (uint8_t)(sizeof(arr)/sizeof(arr[0])), (id), (uint8_t)(mask), title }
+
 static const scene_t g_scenes[OBD2_SCENE_COUNT] = {
-    { g_scene_pass,      (uint8_t)(sizeof(g_scene_pass)/sizeof(g_scene_pass[0])),
-      OBD2_SCENE_PASS,      0x00U, "A_PASS" },
-    { g_scene_violation, (uint8_t)(sizeof(g_scene_violation)/sizeof(g_scene_violation[0])),
-      OBD2_SCENE_VIOLATION, (uint8_t)(OBD2_VB_NO_SEATBELT|OBD2_VB_DOOR_OPEN|
-                                      OBD2_VB_NO_HANDBRAKE|OBD2_VB_NO_TURN_SIGNAL|
-                                      OBD2_VB_ENGINE_STALL|OBD2_VB_GEAR_NEUTRAL|
-                                      OBD2_VB_GEAR_WRONG), "B_VIOL" },
+    SCENE_ENTRY(g_scene_pass,         OBD2_SCENE_PASS,         0x00U, "A_PASS"),
+    SCENE_ENTRY(g_scene_violation,    OBD2_SCENE_VIOLATION,
+                OBD2_VB_NO_SEATBELT|OBD2_VB_DOOR_OPEN|
+                OBD2_VB_NO_HANDBRAKE|OBD2_VB_NO_TURN_SIGNAL|
+                OBD2_VB_ENGINE_STALL|OBD2_VB_GEAR_NEUTRAL|
+                OBD2_VB_GEAR_WRONG,                               "B_VIOL"),
+    SCENE_ENTRY(g_scene_no_seatbelt,  OBD2_SCENE_NO_SEATBELT,
+                OBD2_VB_NO_SEATBELT|OBD2_VB_DOOR_OPEN,            "C_SEATDOOR"),
+    SCENE_ENTRY(g_scene_bad_park,     OBD2_SCENE_BAD_PARK,
+                OBD2_VB_NO_HANDBRAKE|OBD2_VB_GEAR_NEUTRAL,        "D_BADPARK"),
+    SCENE_ENTRY(g_scene_stall,        OBD2_SCENE_STALL,
+                OBD2_VB_ENGINE_STALL,                             "E_STALL"),
+    SCENE_ENTRY(g_scene_bad_start,    OBD2_SCENE_BAD_START,
+                OBD2_VB_NO_TURN_SIGNAL|OBD2_VB_GEAR_WRONG,        "F_BADSTART"),
+    SCENE_ENTRY(g_scene_mixed,        OBD2_SCENE_MIXED,
+                OBD2_VB_NO_SEATBELT|OBD2_VB_NO_HANDBRAKE|
+                OBD2_VB_GEAR_WRONG,                               "G_MIXED"),
 };
+#undef SCENE_ENTRY
 
 /* ==================== 全局状态 ==================== */
 static obd2_vehicle_t g_veh;
@@ -476,13 +542,34 @@ static void Obd2_HandleCanFrame(CAN_RxMsg_t *rx)
 {
     uint32_t id = rx->id;
 
-    /* 板端训练控制帧 0x363：D0=0x01 → 当前场景复位到阶段 0 从头开始。
-     * 板端点「开始训练」时发这一帧，两边据此对齐：板端随后看到
-     * 0x362 phase=0 && done=0 即开始计分，不再靠运气等循环场景。 */
+    /* 板端训练控制帧 0x363：D0=0x01 → 复位到阶段 0 从头开始；
+     * D1（可选）= 场景序号 0..6 指定本组剧本，0xFF=随机挑一组（不与当前重复），
+     * 不带 D1 或 D1 越界 → 保持当前场景复位。板端点「开始训练/继续」发这一帧，
+     * 板端随后看到 0x362 phase=0 && done=0 即开始计分。 */
     if (id == OBD2_ID_TRAIN_CTRL && rx->len >= 1 && rx->data[0] == 0x01U) {
-        Obd2_ResetScenario();
-        Svc_Uart_Printf(&svc_interface.uart,
-            "[TRAIN] START flag <- board, restart %s\r\n", g_scenes[g_scene_idx].title);
+        uint8_t sel = (rx->len >= 2U) ? rx->data[1] : 0xFFU;
+        if (sel == 0xFFU) {
+            /* 随机选组：HAL_GetTick 做 LCG 种子，避免选中与当前相同的场景 */
+            uint32_t r = HAL_GetTick() * 1103515245U + 12345U;
+            uint8_t idx = (uint8_t)((r >> 16) % OBD2_SCENE_COUNT);
+            if (idx == g_scene_idx) idx = (uint8_t)((idx + 1U) % OBD2_SCENE_COUNT);
+            Obd2_SetScenario(idx);
+            Svc_Uart_Printf(&svc_interface.uart,
+                "[TRAIN] START flag <- board, RANDOM pick idx=%u %s\r\n",
+                (unsigned)idx, g_scenes[idx].title);
+        } else {
+            if (sel < OBD2_SCENE_COUNT) {
+                Obd2_SetScenario(sel);
+                Svc_Uart_Printf(&svc_interface.uart,
+                    "[TRAIN] START flag <- board, select idx=%u %s\r\n",
+                    (unsigned)sel, g_scenes[sel].title);
+            } else {
+                Obd2_ResetScenario();
+                Svc_Uart_Printf(&svc_interface.uart,
+                    "[TRAIN] START flag <- board, restart %s\r\n",
+                    g_scenes[g_scene_idx].title);
+            }
+        }
         return;
     }
 
@@ -521,6 +608,8 @@ void Obd2_SetScenario(uint8_t idx)
 }
 
 uint8_t Obd2_GetScenario(void)      { return g_scenes[g_scene_idx].id; }
+uint8_t Obd2_GetScenarioIndex(void) { return g_scene_idx; }
+const char *Obd2_GetScenarioTitle(void) { return g_scenes[g_scene_idx].title; }
 uint8_t Obd2_GetPhase(void)         { return g_phase; }
 uint8_t Obd2_GetPhaseCount(void)    { return g_scenes[g_scene_idx].count; }
 uint8_t Obd2_IsScenarioDone(void)   { return g_done; }

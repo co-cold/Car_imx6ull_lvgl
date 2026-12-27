@@ -29,11 +29,24 @@ typedef enum {
     OBD2_MODE_MANUAL,     /* 手动：编码器/菜单设定参数 */
 } obd2_mode_t;
 
-/* ==================== 场景（两套激励数据） ==================== */
+/* ==================== 场景（7 套激励数据，0x363.D1 选组） ====================
+ * 场景序号 idx 与 0x362.D0 场景编号 id 的对应：id = idx + 1
+ *   0 A_PASS     合格对照组
+ *   1 B_VIOL     综合违规（7 条 CAN 规则全触发）
+ *   2 C_SEATDOOR 仅未系带+车门开（R01/R02）
+ *   3 D_BADPARK  仅停车未挂空挡/未拉手刹（R10/R15）
+ *   4 E_STALL    仅熄火（R13）
+ *   5 F_BADSTART 仅起步错档+无转向灯（R11/R16）
+ *   6 G_MIXED    组合：未系带+停车未拉手刹+错档起步（R01/R10/R16）
+ */
 typedef enum {
-    OBD2_SCENE_PASS_IDX      = 0,  /* 场景 A：合格，扣分少 */
-    OBD2_SCENE_VIOLATION_IDX = 1,  /* 场景 B：违规，多扣分 */
-    OBD2_SCENE_COUNT         = 2
+    OBD2_SCENE_PASS_IDX      = 0,
+    OBD2_SCENE_VIOLATION_IDX = 1,
+    OBD2_SCENE_NO_SEATBELT_IDX = 2,
+    OBD2_SCENE_BAD_PARK_IDX  = 3,
+    OBD2_SCENE_STALL_IDX     = 4,
+    OBD2_SCENE_BAD_START_IDX = 5,
+    OBD2_SCENE_MIXED_IDX     = 6
 } obd2_scene_idx_t;
 
 /* ==================== 对外接口 ==================== */
@@ -42,13 +55,19 @@ void Obd2_GetVehicleState(obd2_vehicle_t *v);
 
 /* 场景控制（HMI 菜单 / 快捷键调用） */
 void        Obd2_SetScenario(uint8_t idx);    /* 切场景并从头单次运行 */
-uint8_t     Obd2_GetScenario(void);           /* 返回 OBD2_SCENE_PASS/VIOLATION 编号 */
+uint8_t     Obd2_GetScenario(void);           /* 返回 0x362.D0 场景编号 1..7（OBD2_SCENE_*） */
+uint8_t     Obd2_GetScenarioIndex(void);      /* 返回场景序号 0..6（下标） */
+const char *Obd2_GetScenarioTitle(void);      /* 当前场景短名：A_PASS/B_VIOL/... */
 uint8_t     Obd2_GetPhase(void);              /* 当前阶段号 */
 uint8_t     Obd2_GetPhaseCount(void);         /* 总阶段数 */
 uint8_t     Obd2_IsScenarioDone(void);        /* 剧本是否单次跑完 */
 uint8_t     Obd2_GetViolationMask(void);      /* 0x362.D4 违规位图 */
 const char *Obd2_GetPhaseName(void);          /* 当前阶段英文名（OLED 显示） */
 void        Obd2_ResetScenario(void);         /* 复位当前场景到阶段 0 */
+
+/* 无按键演示模式：A~G 场景自动循环（默认关闭=单次，板端 0x363 选组/复位） */
+void        Obd2_SetAutoLoop(int on);
+int         Obd2_IsAutoLoop(void);
 
 /* 原有控制接口 */
 void Obd2_SetMode(obd2_mode_t mode);

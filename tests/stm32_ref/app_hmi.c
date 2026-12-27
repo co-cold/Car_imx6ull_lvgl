@@ -70,8 +70,7 @@ static void BuildLine(int idx, char *buf, size_t sz)
         snprintf(buf, sz, "%sMODE:%s", cur, Obd2_GetMode()==OBD2_MODE_AUTO ? "AUTO" : "MANU");
         break;
     case ITEM_SCENE:
-        snprintf(buf, sz, "%sSCENE:%s", cur,
-            Obd2_GetScenario()==OBD2_SCENE_PASS ? "A_PASS" : "B_VIOL");
+        snprintf(buf, sz, "%sSCENE:%s", cur, Obd2_GetScenarioTitle());
         break;
     case ITEM_PAUSE:
         snprintf(buf, sz, "%sPAUSE:%s", cur, Obd2_IsPaused() ? "PAUS" : "RUN ");
@@ -122,7 +121,7 @@ static void Hmi_Render(void)
 
     /* 标题行：场景 + 阶段进度 + 完成标志，答辩时 OLED 直接当证据 */
     snprintf(title, sizeof(title), "%s %u/%u%s",
-        Obd2_GetScenario()==OBD2_SCENE_PASS ? "A_PASS" : "B_VIOL",
+        Obd2_GetScenarioTitle(),
         (unsigned)(Obd2_GetPhase() + 1U),
         (unsigned)Obd2_GetPhaseCount(),
         Obd2_IsScenarioDone() ? " DONE" : "");
@@ -147,9 +146,8 @@ static void ActivateItem(int idx)
         Obd2_SetMode(Obd2_GetMode() == OBD2_MODE_AUTO ? OBD2_MODE_MANUAL : OBD2_MODE_AUTO);
         break;
     case ITEM_SCENE: {
-        /* 切场景 = 换一套激励数据，并从头单次运行 */
-        uint8_t next = (Obd2_GetScenario() == OBD2_SCENE_PASS)
-                     ? OBD2_SCENE_VIOLATION_IDX : OBD2_SCENE_PASS_IDX;
+        /* 切场景 = 在 A~G 七组激励数据里轮换下一组，并从头单次运行 */
+        uint8_t next = (uint8_t)((Obd2_GetScenarioIndex() + 1U) % OBD2_SCENE_COUNT);
         Obd2_SetScenario(next);
         break;
     }

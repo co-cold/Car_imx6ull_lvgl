@@ -36,6 +36,8 @@
 #define OBD2_ID_BODY_BASIC       0x360U
 #define OBD2_ID_BODY_STATUS      0x361U
 #define OBD2_ID_SCENARIO         0x362U
+#define OBD2_ID_TRAIN_CTRL       0x363U  /* 板端 → ECU 训练控制帧：D0=0x01 开始(复位到阶段0)；
+                                          * D1=场景序号 0..6（可选，缺省=保持当前场景；0xFF=随机挑一组） */
 
 /* ============================================================
  * 2. ISO 15765-2 (ISO-TP) N_PCI 与流控
@@ -97,7 +99,8 @@
  *   D2 turn_left   : 0=关 1=左转向灯开
  *
  * 0x362 SCENARIO  (DLC=6, 100ms 周期)
- *   D0 scenario       : 0=无 1=PASS(合格) 2=VIOLATION(违规)
+ *   D0 scenario       : 1=PASS 2=VIOL 3=C(未系带/车门) 4=D(停车违规) 5=E(熄火)
+ *                       6=F(起步违规) 7=G(组合违规)
  *   D1 phase          : 当前剧本阶段号（0..phase_count-1）
  *   D2 done           : 0=进行中 1=剧本单次跑完（板端据此结束训练并落库）
  *   D3 phase_count    : 剧本总阶段数
@@ -114,8 +117,14 @@
 #define OBD2_DOOR_CLOSED         1U
 
 #define OBD2_SCENE_NONE          0U
-#define OBD2_SCENE_PASS          1U
-#define OBD2_SCENE_VIOLATION     2U
+#define OBD2_SCENE_PASS          1U  /* A 合格（对照组） */
+#define OBD2_SCENE_VIOLATION     2U  /* B 综合违规：7 条 CAN 可覆盖规则全触发 */
+#define OBD2_SCENE_NO_SEATBELT   3U  /* C 仅未系带 + 车门开（R01/R02） */
+#define OBD2_SCENE_BAD_PARK      4U  /* D 仅停车未挂空挡/未拉手刹（R10/R15） */
+#define OBD2_SCENE_STALL         5U  /* E 仅熄火（R13） */
+#define OBD2_SCENE_BAD_START     6U  /* F 仅起步错档 + 无转向灯（R11/R16） */
+#define OBD2_SCENE_MIXED         7U  /* G 组合：未系带 + 停车未拉手刹 + 错档起步（R01/R10/R16） */
+#define OBD2_SCENE_COUNT         7U  /* 场景总数 = 舞台表 g_scenes 元素个数 */
 
 /* 0x362.D4 违规位图：按扣分规则 R01/R02/R10/R11/R12/R13/R15/R16 反推 */
 #define OBD2_VB_NO_SEATBELT      0x01U /* R01 */
