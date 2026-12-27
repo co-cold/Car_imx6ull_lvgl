@@ -16,6 +16,7 @@
 #include "custom_mem_trace.h"
 #include "custom.h"
 #include "custom_font.h"
+#include "custom_settings.h"
 
 /*********************
  *      DEFINES
@@ -45,10 +46,18 @@ static void mem_leak_check_timer_cb(lv_timer_t *timer)
     mem_trace_stats();
 }
 
+static void home_setting_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    custom_settings_open();
+}
+
 void custom_init(lv_ui *ui)
 {
     custom_font_init("/home/debian/font/SourceHanSerifSC-Regular.otf", 16);
     lv_timer_create(mem_leak_check_timer_cb, 30000, NULL);
+    if (ui && ui->screen_home_btn_setting)
+        lv_obj_add_event_cb(ui->screen_home_btn_setting, home_setting_cb, LV_EVENT_CLICKED, ui);
 }
 
 void custom_top_init(lv_ui *ui)
