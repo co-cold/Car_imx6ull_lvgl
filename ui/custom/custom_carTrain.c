@@ -402,6 +402,9 @@ void carTrain_start_training(void)
         camera_ui_start(g_carTrain.cam);
     }
 
+    /* 模拟传感器曲线与 STM32 场景同时起算：0x363 复位 STM32 阶段 0 的同时把
+     * sim_sensor 相位基准归零，保证 UWB/坡度/车边距曲线与车速/挡位时间轴对齐 */
+    sim_sensor_restart();
     send_start_flag();
 
     printf("[carTrain] armed, waiting for new STM32 scene...\n");
@@ -443,6 +446,7 @@ void carTrain_pause_training(void)
     if (g_carTrain.timer) lv_timer_resume(g_carTrain.timer);
     if (g_carTrain.cam) camera_ui_start(g_carTrain.cam);
 
+    sim_sensor_restart();
     send_start_flag();
     printf("[carTrain] resumed (scene re-armed, scoring restarted)\n");
     carTrain_ui_set_buttons(1);

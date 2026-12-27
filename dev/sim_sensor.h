@@ -34,6 +34,9 @@ void sim_sensor_sample(float *front_cm, float *pitch_deg, float *roll_deg, float
 /* 把「已开启模拟的通道」写入融合数据（未开启的通道保持原值/原始 valid） */
 void sim_sensor_apply(Fusion_Data_t *d);
 
+/* 把 30s 模拟曲线相位复位到 0s（训练开始/复位时调用，与 STM32 场景起点对齐） */
+void sim_sensor_restart(void);
+
 /* 当前模拟阶段名（"上坡" / "停车到位" 等），给演示页显示用 */
 const char *sim_sensor_phase_name(void);
 
