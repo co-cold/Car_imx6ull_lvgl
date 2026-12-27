@@ -24,6 +24,9 @@
 #define STOP_HOLD_MS        1000    /* 车速=0 持续 1 秒判定为停车 */
 #define START_HOLD_MS       2000    /* 车速>0 持续 2 秒判定为起步 */
 #define FEED_INTERVAL_S     0.05f   /* 喂数据周期 50ms = 0.05s */
+#define PARK_VIOLATION_HOLD_MS 500U /* 停车违规(未拉手刹/未挂空挡)需持续 0.5s 才计：
+                                     * 避免起步瞬间刚松手刹/挂挡、车速还没起来（<0.3km/h）
+                                     * 的那几十毫秒被误判为“停车未拉/未挂” */
 
 /* ========== 内部状态 ========== */
 static struct {
@@ -52,6 +55,10 @@ static struct {
 
     /* 起步计时 */
     uint64_t          speed_positive_start_ms; /* 车速首次>0 的时刻 */
+
+    /* 停车违规持续计时（R10/R15 去抖） */
+    uint64_t          r10_bad_since_ms;
+    uint64_t          r15_bad_since_ms;
 
     /* 后溜积分 */
     float             rollback_cm;        /* 累计后溜距离 */
@@ -159,12 +166,21 @@ static void check_R02(const Fusion_Data_t *data)
         push_event(RULE_DOOR, "车门未关闭", 0, true);
 }
 
+/* 车辆是否停稳（车速 < 0.3km/h）：停车类判定只在停稳时评估，
+ * 起步驶离（STOP→START 的 2s 确认窗口内车已动）时前距随驶离变大不再算停车偏差 */
+static bool vehicle_stationary(const Fusion_Data_t *data)
+{
+    float speed = data->obd2_valid ? data->vehicle_speed_kmh : data->speed_fused_kmh;
+    return fabsf(speed) < 0.3f;
+}
+
 /* R03: 前保险杠超出 >50cm → 不合格 */
 static void check_R03(const Fusion_Data_t *data)
 {
     if (!data->uwb_valid) return;
     float dist = data->distance_cm;
-    if (fabsf(dist) > g_engine.cfg.front_tolerance_cm && g_engine.state >= TRAIN_STOP) {
+    if (fabsf(dist) > g_engine.cfg.front_tolerance_cm && g_engine.state >= TRAIN_STOP
+        && vehicle_stationary(data)) {
         char desc[64];
         snprintf(desc, sizeof(desc), "定点停车偏差 %.0f cm", dist);
         push_event(RULE_FRONT_OVER, desc, 0, true);
@@ -177,7 +193,7 @@ static void check_R04(const Fusion_Data_t *data)
     if (!data->uwb_valid) return;
     float dist = data->distance_cm;
     if (fabsf(dist) > 0 && fabsf(dist) <= g_engine.cfg.front_tolerance_cm
-        && g_engine.state >= TRAIN_STOP) {
+        && g_engine.state >= TRAIN_STOP && vehicle_stationary(data)) {
         char desc[64];
         snprintf(desc, sizeof(desc), "定点停车偏差 %.0f cm", dist);
         push_event(RULE_FRONT_SHORT, desc, 10, false);
@@ -188,7 +204,8 @@ static void check_R04(const Fusion_Data_t *data)
 static void check_R05(const Fusion_Data_t *data)
 {
     if (!data->right_valid) return;
-    if (data->right_distance_cm > g_engine.cfg.right_fail_cm && g_engine.state >= TRAIN_STOP) {
+    if (data->right_distance_cm > g_engine.cfg.right_fail_cm && g_engine.state >= TRAIN_STOP
+        && vehicle_stationary(data)) {
         char desc[64];
         snprintf(desc, sizeof(desc), "车身距边线 %.0f cm", data->right_distance_cm);
         push_event(RULE_RIGHT_OVER, desc, 0, true);
@@ -201,7 +218,7 @@ static void check_R06(const Fusion_Data_t *data)
     if (!data->right_valid) return;
     float dist = data->right_distance_cm;
     if (dist > g_engine.cfg.right_warn_cm && dist <= g_engine.cfg.right_fail_cm
-        && g_engine.state >= TRAIN_STOP) {
+        && g_engine.state >= TRAIN_STOP && vehicle_stationary(data)) {
         char desc[64];
         snprintf(desc, sizeof(desc), "车身距边线 %.0f cm", dist);
         push_event(RULE_RIGHT_SHORT, desc, 10, false);
@@ -259,7 +276,14 @@ static void check_R10(const Fusion_Data_t *data)
     float speed = data->vehicle_speed_kmh;
     if (g_engine.state == TRAIN_STOP && fabsf(speed) < 0.3f
         && data->handbrake == 0) {
-        push_event(RULE_HANDBRAKE, "停车未拉手刹", 10, false);
+        uint64_t now = get_time_ms();
+        if (g_engine.r10_bad_since_ms == 0) {
+            g_engine.r10_bad_since_ms = now;
+        } else if ((now - g_engine.r10_bad_since_ms) >= PARK_VIOLATION_HOLD_MS) {
+            push_event(RULE_HANDBRAKE, "停车未拉手刹", 10, false);
+        }
+    } else {
+        g_engine.r10_bad_since_ms = 0;
     }
 }
 
@@ -317,7 +341,14 @@ static void check_R15(const Fusion_Data_t *data)
     float speed = data->vehicle_speed_kmh;
     if (g_engine.state == TRAIN_STOP && fabsf(speed) < 0.3f
         && data->gear != 0 && data->gear != 2) {
-        push_event(RULE_GEAR_NEUTRAL, "停车未挂空挡", 10, false);
+        uint64_t now = get_time_ms();
+        if (g_engine.r15_bad_since_ms == 0) {
+            g_engine.r15_bad_since_ms = now;
+        } else if ((now - g_engine.r15_bad_since_ms) >= PARK_VIOLATION_HOLD_MS) {
+            push_event(RULE_GEAR_NEUTRAL, "停车未挂空挡", 10, false);
+        }
+    } else {
+        g_engine.r15_bad_since_ms = 0;
     }
 }
 
