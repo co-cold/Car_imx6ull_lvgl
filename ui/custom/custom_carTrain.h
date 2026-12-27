@@ -47,6 +47,10 @@ int carTrain_is_running(void);
 /* 摄像头预览是否在跑（演示弹窗 CAM 页用） */
 int carTrain_camera_is_running(void);
 
+/* 演示弹窗 CAM 页：未训练时临时点亮/释放摄像头预览（训练中调用无效） */
+int  carTrain_camera_preview_start(void);
+void carTrain_camera_preview_stop(void);
+
 #ifdef __cplusplus
 }
 #endif

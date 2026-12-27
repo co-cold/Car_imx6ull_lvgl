@@ -17,7 +17,9 @@
 #include "dev/sim_sensor.h"
 #include "dev/scoring_engine.h"
 #include "dev/storage_mgr.h"
+#include "dev/vision_result.h"
 #include "ipc/ipc_obd2.h"
+#include "ipc/ipc_vision.h"
 #include "dev/can_if.h"
 #include "ipc/lvgl_dbus_protocol.h"
 #include "services/service_manager.h"
@@ -155,14 +157,20 @@ static void carTrain_timer_cb(lv_timer_t *timer)
     int ret = sensor_fusion_get_data(&data);
     if (ret != 0) return;
 
-    /* 1.0 演示模拟数据源：板子静止时 UWB/IMU 数据不变，模拟值（默认开）
-     *     驱动仪表 + 评分状态机；演示弹窗可关掉看真实传感器值 */
-    if (sim_sensor_enabled()) {
-        sim_sensor_apply(&data);
-    } else if (!data.right_valid) {
-        /* 真实 CAM 边距未接入前：右边距回退为 UWB 距离（旧行为） */
-        data.right_distance_cm = data.distance_cm;
-        data.right_valid       = data.uwb_valid;
+    /* 1.0 数据源策略（按通道）：
+     *   - 车的数据（车速/转速/挡位/车身状态/场景阶段）始终来自 STM32（CAN/ISO-TP，真实）；
+     *   - UWB 前距 / MPU 姿态 / CAM 车边距 三个通道各自可选「模拟 or 实时」：
+     *       * 开启模拟的通道：用 30s 周期演示曲线覆盖（答辩时板子不动，评分状态机也能走完）
+     *       * 未开启的通道：保留真实传感器值；CAM 通道取 OpenCV 识别出的车边距 cm
+     *   真实传感器数据始终在后台采集，演示弹窗随时可看。 */
+    sim_sensor_apply(&data);
+    if (!sim_sensor_ch_sim(SIM_CH_CAM)) {
+        vision_result_t vr;
+        if (ipc_vision_get(&vr) == 0 && vr.valid &&
+            vr.age_ms >= 0 && vr.age_ms < 2000) {
+            data.right_distance_cm = vr.margin_cm;
+            data.right_valid       = true;
+        }
     }
 
     /* 1.1 场景同步：STM32 无按键自动循环，任何时刻点「开始训练」都可能落在场景中途
@@ -309,12 +317,10 @@ void carTrain_slope_init(lv_ui *ui)
 
     g_carTrain.ui = ui;
 
-    /* 1.5 先停止已有服务进程，避免引用计数累积泄漏 */
-    svc_stop("obd2");
-    svc_stop("uwb");
-    svc_stop("mpu6050");
-
-    /* 2. 启动必需的传感器服务进程 */
+    /* 1.5 传感器服务（obd2/uwb/mpu6050）已由 main() 在程序启动时拉起并常驻
+     *     （数据随时可取，不再等进入训练页才预热）。这里只做引用计数 +1，
+     *     防止服务异常退出后没人重新拉起；不再先 svc_stop 再 svc_start，
+     *     避免每次进训练页都出现一段"没有传感器数据"的空窗。 */
     svc_start("obd2");
     svc_start("uwb");
     svc_start("mpu6050");
@@ -546,7 +552,8 @@ void carTrain_slope_deinit(void)
         g_carTrain.cam = NULL;
     }
 
-    /* 停止 obd2/uwb/mpu6050 传感器服务 */
+    /* 停止 obd2/uwb/mpu6050 传感器服务的"本页引用"（引用计数 -1；main() 持有常驻引用，
+     * 服务继续运行，下次进页面/演示弹窗数据立即可用，无预热空窗） */
     svc_stop("obd2");
     svc_stop("uwb");
     svc_stop("mpu6050");
@@ -554,6 +561,7 @@ void carTrain_slope_deinit(void)
     /* 反初始化评分引擎和传感器融合 */
     scoring_engine_deinit();
     sensor_fusion_deinit();
+    ipc_vision_deinit();
 
     g_carTrain.training      = false;
     g_carTrain.paused        = false;
@@ -564,4 +572,24 @@ int carTrain_camera_is_running(void)
 {
     return (g_carTrain.cam &&
             camera_ui_get_state(g_carTrain.cam) == CAMERA_UI_RUNNING) ? 1 : 0;
+}
+
+/* 演示弹窗 CAM 页：未开始训练时也能点亮摄像头预览（复用训练页的 camera_ui 实例，
+ * camera_service 已在进入训练页时拉起）；返回 0 表示正在出帧 */
+int carTrain_camera_preview_start(void)
+{
+    if (!g_carTrain.cam) return -1;
+    camera_ui_state_t st = camera_ui_get_state(g_carTrain.cam);
+    if (st == CAMERA_UI_INITIALIZED || st == CAMERA_UI_STOPPING) {
+        camera_ui_start(g_carTrain.cam);      /* 失败时内部保持 INITIALIZED，可重试 */
+    }
+    return carTrain_camera_is_running() ? 0 : -1;
+}
+
+/* 关闭演示弹窗/离开 CAM 页签时释放预览；训练流程在用则不停 */
+void carTrain_camera_preview_stop(void)
+{
+    if (carTrain_is_running()) return;
+    if (g_carTrain.cam && camera_ui_get_state(g_carTrain.cam) == CAMERA_UI_RUNNING)
+        camera_ui_stop(g_carTrain.cam);
 }

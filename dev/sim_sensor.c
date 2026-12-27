@@ -1,5 +1,5 @@
 /*
- * sim_sensor.c — 演示用模拟传感器数据源（30 秒一轮坡道流程）
+ * sim_sensor.c — 演示用模拟传感器数据源（30 秒一轮坡道流程，按通道独立开关）
  *
  * 模拟曲线（周期 30s）：
  *   0-8s   上坡：pitch 0°→7°，前距 140→60cm
@@ -15,7 +15,8 @@
 
 #define SIM_PERIOD_S 30.0f
 
-static bool s_enabled = true;   /* 默认开启：训练仪表使用模拟数据 */
+/* 通道模拟掩码：默认 UWB + MPU 模拟；CAM 默认实时识别（OpenCV） */
+static unsigned int s_sim_mask = (1u << SIM_CH_UWB) | (1u << SIM_CH_MPU);
 
 static float now_s(void)
 {
@@ -24,8 +25,18 @@ static float now_s(void)
     return (float)ts.tv_sec + (float)ts.tv_nsec / 1e9f;
 }
 
-void sim_sensor_set_enabled(bool on) { s_enabled = on; }
-bool sim_sensor_enabled(void) { return s_enabled; }
+bool sim_sensor_ch_sim(sim_ch_t ch)
+{
+    if ((int)ch < 0 || (int)ch >= SIM_CH_COUNT) return false;
+    return ((s_sim_mask >> (int)ch) & 1u) != 0;
+}
+
+void sim_sensor_set_ch_sim(sim_ch_t ch, bool on)
+{
+    if ((int)ch < 0 || (int)ch >= SIM_CH_COUNT) return;
+    if (on) s_sim_mask |=  (1u << (int)ch);
+    else    s_sim_mask &= ~(1u << (int)ch);
+}
 
 static float phase_s(void)
 {
@@ -63,8 +74,20 @@ void sim_sensor_sample(float *front, float *pitch, float *roll, float *right)
 void sim_sensor_apply(Fusion_Data_t *d)
 {
     if (!d) return;
-    sim_sensor_sample(&d->distance_cm, &d->pitch_deg, &d->roll_deg, &d->right_distance_cm);
-    d->uwb_valid     = true;
-    d->mpu6050_valid = true;
-    d->right_valid   = true;
+    float front = 0, pitch = 0, roll = 0, right = 0;
+    sim_sensor_sample(&front, &pitch, &roll, &right);
+
+    if (sim_sensor_ch_sim(SIM_CH_UWB)) {
+        d->distance_cm = front;
+        d->uwb_valid   = true;
+    }
+    if (sim_sensor_ch_sim(SIM_CH_MPU)) {
+        d->pitch_deg     = pitch;
+        d->roll_deg      = roll;
+        d->mpu6050_valid = true;
+    }
+    if (sim_sensor_ch_sim(SIM_CH_CAM)) {
+        d->right_distance_cm = right;
+        d->right_valid       = true;
+    }
 }

@@ -208,12 +208,16 @@ int camera_ui_start(camera_ui_t *camera_ui) {
     
     // 启动摄像头（通过 IPC）
     if (ipc_camera_start() < 0) {
-        printf("错误: 启动摄像头失败\n");
-        camera_ui->state = CAMERA_UI_ERROR;
+        printf("错误: 启动摄像头失败（camera_service 可能还在初始化），保持 INITIALIZED 以便重试\n");
+        // 回到 INITIALIZED 而不是 ERROR：camera_service V4L2 初始化需 2s+，
+        // 演示弹窗/训练可能先于其就绪调用 start，允许后续重试
+        camera_ui->state = CAMERA_UI_INITIALIZED;
         return -1;
     }
     
     camera_ui->state = CAMERA_UI_RUNNING;
+    /* 摄像头开始出帧 → 拉起 CAM 车边距识别服务（OpenCV）；停止时同步停 */
+    svc_start("vision");
     printf("摄像头UI已启动，状态=%s\n", camera_ui_state_to_string(camera_ui->state));
     
     return 0;
@@ -247,6 +251,7 @@ int camera_ui_stop(camera_ui_t *camera_ui) {
     }
     
     camera_ui->state = CAMERA_UI_STOPPING;
+    svc_stop("vision");     /* 停止识别服务（省 CPU） */
     printf("摄像头UI已停止，状态=%s\n", camera_ui_state_to_string(camera_ui->state));
     
     return 0;

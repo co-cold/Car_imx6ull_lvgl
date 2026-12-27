@@ -141,8 +141,11 @@ set(FUSION_SOURCES
 set(SQLITE3_SYSROOT "/home/coco/linux/100ask_imx6ull-sdk/ToolChain/arm-buildroot-linux-gnueabihf_sdk-buildroot/arm-buildroot-linux-gnueabihf/sysroot" CACHE PATH "buildroot sysroot containing sqlite3")
 if(EXISTS "${SQLITE3_SYSROOT}/usr/include/sqlite3.h"
    AND EXISTS "${SQLITE3_SYSROOT}/usr/lib/libsqlite3.so")
-    include_directories("${SQLITE3_SYSROOT}/usr/include")
+    # 注意：不加全局 include_directories(sysroot/usr/include)——buildroot 的 C 头文件会
+    # 插到 g++ C++ 标准头搜索路径前面，导致 vision_service.cpp(OpenCV/C++) 的 <cstdlib> 解析错乱。
+    # 只给真正用到 sqlite3.h 的目标单独加 include（见下面 target_include_directories）。
     add_definitions(-DSTORAGE_USE_SQLITE3)
+    set(SQLITE3_INC "${SQLITE3_SYSROOT}/usr/include")
     # 用绝对路径链接：不能用 link_directories 指向 buildroot sysroot 的 usr/lib，
     # 那里的 libc.so 是 ld script（GROUP(/lib/libc.so.6 ...)），会劫持全工程的 libc 链接。
     set(SQLITE3_LIB "${SQLITE3_SYSROOT}/usr/lib/libsqlite3.so")
@@ -200,6 +203,9 @@ target_link_libraries(lvgl_demo
                         rt                 # 共享内存（shm_open）
                         ${SQLITE3_LIB}     # SQLite 成绩落库（缺失时为空）
                      )
+if(SQLITE3_INC)
+    target_include_directories(lvgl_demo PRIVATE "${SQLITE3_INC}")
+endif()
 
 ################## OBD-II 服务进程 ###################
 add_executable(obd2_service
@@ -220,6 +226,9 @@ add_executable(score_query
     dev/scoring_engine.c
 )
 target_link_libraries(score_query PRIVATE pthread ${SQLITE3_LIB})
+if(SQLITE3_INC)
+    target_include_directories(score_query PRIVATE "${SQLITE3_INC}")
+endif()
 
 ################## Camera 服务进程 ###################
 add_executable(camera_service
@@ -283,3 +292,41 @@ target_link_libraries(media_service PRIVATE
     rt
     dl
 )
+
+################## CAM 车边距识别服务（OpenCV 4.5.5 ARM 静态库） ###################
+set(OPENCV_ARM_ROOT "/home/coco/arm-OpenCV/install" CACHE PATH "ARM OpenCV 4.5.5 install dir")
+if(EXISTS "${OPENCV_ARM_ROOT}/lib/libopencv_core.a")
+    add_executable(vision_service
+        services/vision_service.cpp
+    )
+    target_include_directories(vision_service PRIVATE
+        "${OPENCV_ARM_ROOT}/include/opencv4"
+    )
+    # 静态库有相互依赖（core/imgproc/imgcodecs 与 3rdparty），用 --start-group 包起来
+    target_link_libraries(vision_service PRIVATE
+        -Wl,--start-group
+        "${OPENCV_ARM_ROOT}/lib/libopencv_imgcodecs.a"
+        "${OPENCV_ARM_ROOT}/lib/libopencv_imgproc.a"
+        "${OPENCV_ARM_ROOT}/lib/libopencv_core.a"
+        "${OPENCV_ARM_ROOT}/lib/opencv4/3rdparty/liblibjpeg-turbo.a"
+        "${OPENCV_ARM_ROOT}/lib/opencv4/3rdparty/liblibpng.a"
+        "${OPENCV_ARM_ROOT}/lib/opencv4/3rdparty/liblibtiff.a"
+        "${OPENCV_ARM_ROOT}/lib/opencv4/3rdparty/liblibwebp.a"
+        "${OPENCV_ARM_ROOT}/lib/opencv4/3rdparty/liblibopenjp2.a"
+        "${OPENCV_ARM_ROOT}/lib/opencv4/3rdparty/libzlib.a"
+        "${OPENCV_ARM_ROOT}/lib/opencv4/3rdparty/libittnotify.a"
+        "${OPENCV_ARM_ROOT}/lib/opencv4/3rdparty/libtegra_hal.a"
+        -Wl,--end-group
+        pthread
+        dl
+        rt
+        m
+    )
+    set_target_properties(vision_service PROPERTIES
+        LINKER_LANGUAGE CXX
+        LINK_FLAGS "-static-libstdc++ -static-libgcc"
+    )
+    message(STATUS "vision_service enabled: OpenCV at ${OPENCV_ARM_ROOT}")
+else()
+    message(STATUS "OpenCV not found at ${OPENCV_ARM_ROOT}, vision_service skipped")
+endif()

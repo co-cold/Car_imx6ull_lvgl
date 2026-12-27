@@ -95,10 +95,18 @@ int main(int argc, char *argv[])
     svc_register("obd2",    "./obd2_service");
     svc_register("uwb",     "./uwb_service");
     svc_register("mpu6050", "./mpu6050_service");
+    svc_register("vision",  "./vision_service");
 
     /* audio IPC 由 home 屏音量控制需要，全局初始化 */
     svc_start("audio");
     ipc_audio_init(PROTO_BUS_ADDRESS);
+
+    /* 传感器服务常驻：UWB / MPU6050 / OBD2 随程序启动即开始采集（主程序持有一份引用），
+     * 这样不进训练流程（例如只打开训练页「演示」弹窗）也能看到真实传感器数据，
+     * 进入训练页时不用再等服务和传感器预热。 */
+    svc_start("obd2");
+    svc_start("uwb");
+    svc_start("mpu6050");
 
     /* Initialize extra libraries (PNG, JPEG, etc.) */
     // lv_extra_init();

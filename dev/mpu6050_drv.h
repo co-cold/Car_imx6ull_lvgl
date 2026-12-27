@@ -80,14 +80,24 @@ typedef struct {
 
     // 校准偏移（零偏补偿）
     float            ax_bias, ay_bias, az_bias;
-    float            gx_bias, gy_bias, gz_bias;
+    float            gx_bias, gy_bias, gz_bias;   // 陀螺仪零偏（LSB，启动静止标定得到）
 
-    // 硬件标定参数
+    // 硬件标定参数（I2C 模式默认量程；IIO 模式以 sysfs scale 属性为准）
     int16_t          ax_offset, ay_offset, az_offset;
     int16_t          gx_offset, gy_offset, gz_offset;
 
     uint16_t         accel_sensitivity;  // 加速度灵敏度（LSB/g）
     float            gyro_sensitivity;   // 陀螺仪灵敏度（LSB/°/s）
+
+    /* 运行时单位换算系数（IIO 模式在 init 时从 in_accel_scale / in_anglvel_scale 读取） */
+    float            accel_lsb_to_mss;   // 加速度：LSB → m/s²
+    float            gyro_lsb_to_dps;    // 角速度：LSB → °/s
+
+    /* 启动零偏标定 / 上电姿态零位 */
+    bool             calibrated;         // 陀螺仪零偏已标定
+    bool             data_ready;         // 已产出首帧有效姿态
+    float            pitch_zero;         // 上电静止姿态基准（°），车放平即 0°
+    float            roll_zero;
 
     float            smooth_pitch;       // 互补滤波俯仰角
     float            smooth_roll;        // 互补滤波翻滚角

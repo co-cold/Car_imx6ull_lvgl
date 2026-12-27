@@ -20,6 +20,8 @@
 #include "dev/storage_mgr.h"
 #include "ipc/ipc_obd2.h"
 #include "ipc/ipc_camera.h"
+#include "ipc/ipc_vision.h"
+#include "dev/vision_result.h"
 #include "services/service_manager.h"
 
 #include <stdio.h>
@@ -1327,31 +1329,62 @@ static void slope_show_rules(lv_ui *ui)
     slide_fade_in(card);
 }
 
-/* ================= 传感器演示弹窗（UWB / MPU6050 / CAM，数据源可切模拟/实时） ================= */
+/* ================= 传感器演示弹窗（UWB / MPU6050 / CAM，每通道独立选择 模拟 / 实时） ================= */
 
 static lv_obj_t *s_demo_mask = NULL;
 static lv_obj_t *s_demo_page[3] = {NULL, NULL, NULL};
 static lv_obj_t *s_demo_tab[3] = {NULL, NULL, NULL};
+static lv_obj_t *s_demo_ch_btn[3] = {NULL, NULL, NULL};   /* 每页自己的「数据源：模拟/实时」切换按钮 */
 static lv_obj_t *s_demo_lbl_uwb = NULL;
 static lv_obj_t *s_demo_lbl_pitch = NULL;
 static lv_obj_t *s_demo_lbl_roll = NULL;
 static lv_obj_t *s_demo_lbl_right = NULL;
 static lv_obj_t *s_demo_lbl_phase = NULL;
 static lv_obj_t *s_demo_lbl_camstate = NULL;
-static lv_obj_t *s_demo_lbl_src = NULL;
+static lv_obj_t *s_demo_lbl_vision = NULL;
+static lv_obj_t *s_demo_lbl_alt[3] = {NULL, NULL, NULL};  /* 另一数据源读数（模拟↔实时 对照） */
 static lv_obj_t *s_demo_bar_uwb = NULL;
 static lv_obj_t *s_demo_bar_pitch = NULL;
-static lv_obj_t *s_demo_btn_sim = NULL;
 static lv_obj_t *s_demo_cam_canvas = NULL;
 static lv_timer_t *s_demo_timer = NULL;
 static int s_demo_cur = 0;
 static int s_demo_tick = 0;
+static bool s_demo_cam_owned = false;   /* 摄像头预览是否由演示弹窗临时点亮 */
 /* 弹窗 CAM 页预览缓冲：320x240 RGB565（从 640x480 采集帧下采样） */
 static lv_color_t s_demo_cam_buf[320 * 240];
+
+/* 刷新某通道切换按钮的外观：模拟=绿色高亮，实时=深色 */
+static void demo_refresh_ch_btn(int ch)
+{
+    lv_obj_t *b = s_demo_ch_btn[ch];
+    if (!b) return;
+    bool sim = sim_sensor_ch_sim((sim_ch_t)ch);
+    lv_obj_set_style_bg_color(b, sim ? C_OK : C_CARD2, LV_PART_MAIN);
+    lv_obj_t *lbl = lv_obj_get_child(b, 0);
+    if (lbl) {
+        lv_label_set_text(lbl, sim ? "数据源：模拟" : "数据源：实时传感器");
+        lv_obj_set_style_text_color(lbl, sim ? lv_color_hex(0x06202A) : C_TEXT, LV_PART_MAIN);
+    }
+}
+
+static void demo_ch_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int ch = (int)(intptr_t)lv_event_get_user_data(e);
+    sim_sensor_set_ch_sim((sim_ch_t)ch, !sim_sensor_ch_sim((sim_ch_t)ch));
+    demo_refresh_ch_btn(ch);
+}
 
 static void demo_select_tab(int idx)
 {
     if (idx < 0 || idx > 2) return;
+
+    /* 离开 CAM 页签：若摄像头是演示弹窗临时点亮的，释放掉（训练中则保留） */
+    if (s_demo_cur == 2 && idx != 2 && s_demo_cam_owned) {
+        carTrain_camera_preview_stop();
+        s_demo_cam_owned = false;
+    }
+
     s_demo_cur = idx;
     for (int i = 0; i < 3; i++) {
         if (s_demo_page[i]) {
@@ -1368,6 +1401,12 @@ static void demo_select_tab(int idx)
                                             LV_PART_MAIN);
         }
     }
+
+    /* 进入 CAM 页签：未开始训练时也能照亮摄像头（camera_service 进入本页时已拉起） */
+    if (idx == 2 && !s_demo_cam_owned) {
+        s_demo_cam_owned = true;
+        carTrain_camera_preview_start();
+    }
 }
 
 static void demo_tab_cb(lv_event_t *e)
@@ -1376,41 +1415,31 @@ static void demo_tab_cb(lv_event_t *e)
     demo_select_tab((int)(intptr_t)lv_event_get_user_data(e));
 }
 
-static void demo_sim_cb(lv_event_t *e)
-{
-    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    bool on = !sim_sensor_enabled();
-    sim_sensor_set_enabled(on);
-    if (s_demo_btn_sim) {
-        lv_obj_t *lbl = lv_obj_get_child(s_demo_btn_sim, 0);
-        lv_obj_set_style_bg_color(s_demo_btn_sim, on ? C_OK : C_CARD2, LV_PART_MAIN);
-        if (lbl) {
-            lv_label_set_text(lbl, on ? "数据源：模拟" : "数据源：实时传感器");
-            lv_obj_set_style_text_color(lbl, on ? lv_color_hex(0x06202A) : C_TEXT,
-                                        LV_PART_MAIN);
-        }
-    }
-}
-
 static void demo_close_cb(lv_event_t *e)
 {
     (void)e;
     if (s_demo_mask && lv_obj_is_valid(s_demo_mask)) lv_obj_del(s_demo_mask);
 }
 
-/* mask 被删除（点关闭 or 页面整体销毁）时清理定时器与全部悬空指针 */
+/* mask 被删除（点关闭 or 页面整体销毁）时清理定时器、摄像头预览与全部悬空指针 */
 static void demo_mask_delete_cb(lv_event_t *e)
 {
     (void)e;
+    if (s_demo_cam_owned) {
+        carTrain_camera_preview_stop();
+        s_demo_cam_owned = false;
+    }
     if (s_demo_timer) { lv_timer_del(s_demo_timer); s_demo_timer = NULL; }
     s_demo_mask = NULL;
     s_demo_cam_canvas = NULL;
-    for (int i = 0; i < 3; i++) { s_demo_page[i] = NULL; s_demo_tab[i] = NULL; }
+    for (int i = 0; i < 3; i++) {
+        s_demo_page[i] = NULL; s_demo_tab[i] = NULL; s_demo_ch_btn[i] = NULL;
+        s_demo_lbl_alt[i] = NULL;
+    }
     s_demo_lbl_uwb = s_demo_lbl_pitch = s_demo_lbl_roll = NULL;
     s_demo_lbl_right = s_demo_lbl_phase = s_demo_lbl_camstate = NULL;
-    s_demo_lbl_src = NULL;
+    s_demo_lbl_vision = NULL;
     s_demo_bar_uwb = s_demo_bar_pitch = NULL;
-    s_demo_btn_sim = NULL;
 }
 
 /* LVGL v8 自带 sprintf 默认不开浮点格式化(LV_SPRINTF_USE_FLOAT=0)，
@@ -1429,54 +1458,137 @@ static void demo_setf(lv_obj_t *lbl, const char *fmt, ...)
 static void demo_timer_cb(lv_timer_t *t)
 {
     (void)t;
-    bool sim = sim_sensor_enabled();
-    float front = 0, pitch = 0, roll = 0, right = 0;
-    if (sim) {
-        sim_sensor_sample(&front, &pitch, &roll, &right);
-    } else {
-        Fusion_Data_t d;
-        memset(&d, 0, sizeof(d));
-        sensor_fusion_get_data(&d);
-        front = d.distance_cm;
-        pitch = d.pitch_deg;
-        roll  = d.roll_deg;
-        right = d.right_valid ? d.right_distance_cm : 0.0f;
+
+    /* 实时传感器数据：uwb/mpu6050/obd2 服务随程序启动常驻采集，随时可读（无需先开始训练） */
+    Fusion_Data_t d;
+    memset(&d, 0, sizeof(d));
+    sensor_fusion_get_data(&d);
+
+    /* 模拟数据（30 秒周期演示曲线，三个通道同一条时间轴） */
+    float s_front = 0, s_pitch = 0, s_roll = 0, s_right = 0;
+    sim_sensor_sample(&s_front, &s_pitch, &s_roll, &s_right);
+
+    /* —— 页 1：UWB 测距 —— */
+    {
+        bool sim = sim_sensor_ch_sim(SIM_CH_UWB);
+        bool ok  = sim || d.uwb_valid;
+        float v  = sim ? s_front : d.distance_cm;
+        if (s_demo_lbl_uwb) {
+            if (ok) demo_setf(s_demo_lbl_uwb, "%.0f", v);
+            else    lv_label_set_text(s_demo_lbl_uwb, "--");
+        }
+        if (s_demo_bar_uwb)
+            lv_bar_set_value(s_demo_bar_uwb, ok ? (int32_t)(v + 0.5f) : 0, LV_ANIM_OFF);
+        if (s_demo_lbl_phase) {
+            if (sim)                 lv_label_set_text_fmt(s_demo_lbl_phase, "模拟阶段：%s", sim_sensor_phase_name());
+            else if (d.uwb_valid)    lv_label_set_text(s_demo_lbl_phase, "实时 UWB 读数（传感器在线）");
+            else                     lv_label_set_text(s_demo_lbl_phase, "UWB 未上线：检查模块/串口");
+        }
+        if (s_demo_lbl_alt[0]) {
+            if (sim) {
+                if (d.uwb_valid) demo_setf(s_demo_lbl_alt[0], "实时传感器读数：%.0f cm", d.distance_cm);
+                else             lv_label_set_text(s_demo_lbl_alt[0], "实时传感器读数：--（UWB 未上线）");
+            } else {
+                demo_setf(s_demo_lbl_alt[0], "模拟演示值：%.0f cm（%s）", s_front, sim_sensor_phase_name());
+            }
+        }
     }
 
-    if (s_demo_lbl_src)
-        lv_label_set_text(s_demo_lbl_src,
-                          sim ? "数据来源：模拟（30 秒一轮坡道动画）"
-                              : "数据来源：实时传感器（动一动模块数值即变）");
-
-    /* —— UWB 页 —— */
-    if (s_demo_lbl_uwb) demo_setf(s_demo_lbl_uwb, "%.0f", front);
-    if (s_demo_bar_uwb) lv_bar_set_value(s_demo_bar_uwb, (int32_t)(front + 0.5f), LV_ANIM_OFF);
-    if (s_demo_lbl_phase) {
-        if (sim) lv_label_set_text_fmt(s_demo_lbl_phase, "当前阶段：%s", sim_sensor_phase_name());
-        else     lv_label_set_text(s_demo_lbl_phase, "实时 UWB 读数");
+    /* —— 页 2：MPU6050 姿态 —— */
+    {
+        bool sim = sim_sensor_ch_sim(SIM_CH_MPU);
+        bool ok  = sim || d.mpu6050_valid;
+        float p  = sim ? s_pitch : d.pitch_deg;
+        float r  = sim ? s_roll  : d.roll_deg;
+        if (s_demo_lbl_pitch) {
+            if (ok) demo_setf(s_demo_lbl_pitch, "%.0f", p);
+            else    lv_label_set_text(s_demo_lbl_pitch, "--");
+        }
+        if (s_demo_bar_pitch) {
+            int32_t bv = ok ? (int32_t)(p * 10.0f + (p >= 0 ? 0.5f : -0.5f)) : 0;
+            lv_bar_set_value(s_demo_bar_pitch, bv, LV_ANIM_OFF);
+        }
+        if (s_demo_lbl_roll) {
+            if (ok) demo_setf(s_demo_lbl_roll, "横滚 roll：%.1f°", r);
+            else    lv_label_set_text(s_demo_lbl_roll, "横滚 roll：--（MPU6050 离线）");
+        }
+        if (s_demo_lbl_alt[1]) {
+            if (sim) {
+                if (d.mpu6050_valid) demo_setf(s_demo_lbl_alt[1], "实时传感器读数：pitch %.1f° / roll %.1f°", d.pitch_deg, d.roll_deg);
+                else                 lv_label_set_text(s_demo_lbl_alt[1], "实时传感器读数：--（MPU6050 离线）");
+            } else {
+                demo_setf(s_demo_lbl_alt[1], "模拟演示值：pitch %.1f° / roll %.1f°", s_pitch, s_roll);
+            }
+        }
     }
 
-    /* —— MPU6050 页 —— */
-    if (s_demo_lbl_pitch) demo_setf(s_demo_lbl_pitch, "%.0f", pitch);
-    if (s_demo_bar_pitch) lv_bar_set_value(s_demo_bar_pitch, (int32_t)(pitch * 10.0f + 0.5f), LV_ANIM_OFF);
-    if (s_demo_lbl_roll) demo_setf(s_demo_lbl_roll, "横滚 roll：%.1f°", roll);
+    /* —— 页 3：CAM 车边距 —— */
+    {
+        bool sim = sim_sensor_ch_sim(SIM_CH_CAM);
+        vision_result_t vr;
+        memset(&vr, 0, sizeof(vr));
+        bool vok = (ipc_vision_get(&vr) == 0 && vr.valid && vr.age_ms >= 0 && vr.age_ms < 2000);
+        bool ok  = sim || vok;
+        float v  = sim ? s_right : (vok ? vr.margin_cm : 0.0f);
+        if (s_demo_lbl_right) {
+            if (ok) demo_setf(s_demo_lbl_right, "%.0f", v);
+            else    lv_label_set_text(s_demo_lbl_right, "--");
+        }
+        if (s_demo_lbl_vision) {
+            if (sim) {
+                lv_label_set_text(s_demo_lbl_vision, "模拟演示值（切「实时」看 OpenCV 识别）");
+            } else if (vok) {
+                demo_setf(s_demo_lbl_vision, "OpenCV：边线 xr=%d@y%d（%.0fms）", vr.xr, vr.yr, (double)vr.proc_ms);
+            } else {
+                lv_label_set_text(s_demo_lbl_vision, "未识别到边线（把边线照片对准镜头）");
+            }
+        }
+        if (s_demo_lbl_alt[2]) {
+            if (sim) {
+                if (vok) demo_setf(s_demo_lbl_alt[2], "实时识别车边距：%.0f cm", (double)vr.margin_cm);
+                else     lv_label_set_text(s_demo_lbl_alt[2], "实时识别：未识别到边线");
+            } else {
+                demo_setf(s_demo_lbl_alt[2], "模拟演示值：%.0f cm", s_right);
+            }
+        }
 
-    /* —— CAM 页 —— */
-    if (s_demo_lbl_right) {
-        if (sim) demo_setf(s_demo_lbl_right, "%.0f", right);
-        else if (right > 0.0f) demo_setf(s_demo_lbl_right, "%.0f", right);
-        else lv_label_set_text(s_demo_lbl_right, "--");
-    }
-    s_demo_tick++;
-    if (s_demo_cur == 2 && s_demo_cam_canvas && (s_demo_tick % 4) == 0) {
-        if (carTrain_camera_is_running()) {
-            if (ipc_camera_get_frame_downscaled((uint8_t *)s_demo_cam_buf, 320, 240) == 0)
-                lv_obj_invalidate(s_demo_cam_canvas);
-            if (s_demo_lbl_camstate)
-                lv_label_set_text(s_demo_lbl_camstate, "实时画面：640×480 采集 → 320×240 显示");
-        } else {
-            if (s_demo_lbl_camstate)
-                lv_label_set_text(s_demo_lbl_camstate, "摄像头未运行：开始训练后实时画面显示在此");
+        s_demo_tick++;
+        if (s_demo_cur == 2) {
+            if (!carTrain_camera_is_running()) {
+                /* 摄像头服务首次 V4L2 初始化需 2s+：每秒重试点亮 */
+                if (s_demo_cam_owned && (s_demo_tick % 20) == 0)
+                    carTrain_camera_preview_start();
+                if (s_demo_lbl_camstate && (s_demo_tick % 20) == 0)
+                    lv_label_set_text(s_demo_lbl_camstate, "摄像头启动中…（首次初始化约 2 秒）");
+            } else if (s_demo_cam_canvas && (s_demo_tick % 4) == 0) {
+                if (ipc_camera_get_frame_downscaled((uint8_t *)s_demo_cam_buf, 320, 240) == 0) {
+                    /* 画面叠加识别结果：绿=识别边线，黄=车身参考列 x0，红=参考行上的距离 */
+                    if (vok) {
+                        lv_draw_line_dsc_t ld;
+                        lv_draw_line_dsc_init(&ld);
+                        ld.width = 2;
+                        ld.color = lv_color_hex(0x22E36B);
+                        lv_point_t pl[2] = {{ (lv_coord_t)(vr.x1 / 2), (lv_coord_t)(vr.y1 / 2) },
+                                            { (lv_coord_t)(vr.x2 / 2), (lv_coord_t)(vr.y2 / 2) }};
+                        lv_canvas_draw_line(s_demo_cam_canvas, pl, 2, &ld);
+
+                        ld.width = 1;
+                        ld.color = lv_color_hex(0xFFD43B);
+                        lv_point_t p0[2] = {{ (lv_coord_t)(vr.x0 / 2), 0 },
+                                            { (lv_coord_t)(vr.x0 / 2), 239 }};
+                        lv_canvas_draw_line(s_demo_cam_canvas, p0, 2, &ld);
+
+                        ld.width = 2;
+                        ld.color = lv_color_hex(0xFF5252);
+                        lv_point_t pr[2] = {{ (lv_coord_t)(vr.x0 / 2), (lv_coord_t)(vr.yr / 2) },
+                                            { (lv_coord_t)(vr.xr / 2), (lv_coord_t)(vr.yr / 2) }};
+                        lv_canvas_draw_line(s_demo_cam_canvas, pr, 2, &ld);
+                    }
+                    lv_obj_invalidate(s_demo_cam_canvas);
+                }
+                if (s_demo_lbl_camstate)
+                    lv_label_set_text(s_demo_lbl_camstate, "实时画面 640×480 → 320×240");
+            }
         }
     }
 }
@@ -1499,21 +1611,14 @@ static void demo_popup_show(void)
     lv_obj_add_event_cb(mask, demo_mask_delete_cb, LV_EVENT_DELETE, NULL);
     s_demo_mask = mask;
     s_demo_tick = 0;
+    s_demo_cur  = 0;
 
     lv_obj_t *card = mk_card(mask, 30, 16, 740, 448);
     lv_obj_set_style_border_color(card, C_PRIMARY, LV_PART_MAIN);
     lv_obj_set_style_border_width(card, 2, LV_PART_MAIN);
     mk_label(card, "传感器演示", F_CN20, C_PRIMARY, 24, 10, 160, LV_TEXT_ALIGN_LEFT);
 
-    bool sim_on = sim_sensor_enabled();
-    s_demo_btn_sim = mk_btn(card, sim_on ? "数据源：模拟" : "数据源：实时传感器",
-                            420, 10, 170, 32, sim_on ? C_OK : C_CARD2, ui_cn_font_n(14));
-    {
-        lv_obj_t *l = lv_obj_get_child(s_demo_btn_sim, 0);
-        if (l) lv_obj_set_style_text_color(l, sim_on ? lv_color_hex(0x06202A) : C_TEXT, LV_PART_MAIN);
-    }
-    lv_obj_add_event_cb(s_demo_btn_sim, demo_sim_cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *cl = mk_btn(card, "关闭", 624, 10, 84, 32, C_DISABLED, ui_cn_font_n(14));
+    lv_obj_t *cl = mk_btn(card, "关闭", 632, 10, 84, 32, C_DISABLED, ui_cn_font_n(14));
     lv_obj_add_event_cb(cl, demo_close_cb, LV_EVENT_CLICKED, NULL);
 
     /* 三个页签 */
@@ -1523,7 +1628,8 @@ static void demo_popup_show(void)
                                i == 0 ? C_PRIMARY : C_CARD2, ui_cn_font_n(14));
         lv_obj_add_event_cb(s_demo_tab[i], demo_tab_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
-    s_demo_lbl_src = mk_label(card, "数据来源：模拟", F_CN12, C_DIM, 508, 60, 210, LV_TEXT_ALIGN_LEFT);
+    mk_label(card, "各通道独立切换：模拟 / 实时", F_CN12, C_DIM,
+             512, 60, 206, LV_TEXT_ALIGN_LEFT);
 
     /* 页面容器工厂 */
     lv_obj_t *pg[3];
@@ -1541,9 +1647,11 @@ static void demo_popup_show(void)
 
     /* —— 页 1：UWB 测距 —— */
     mk_label(pg[0], "前保险杠距离 · UWB 测距模块", F_CN14, C_MUTED, 12, 4, 420, LV_TEXT_ALIGN_LEFT);
-    s_demo_lbl_uwb = mk_label(pg[0], "140", F_NUM58, C_PRIMARY, 12, 26, 220, LV_TEXT_ALIGN_LEFT);
+    s_demo_ch_btn[0] = mk_btn(pg[0], "数据源：模拟", 540, 2, 160, 32, C_OK, ui_cn_font_n(14));
+    lv_obj_add_event_cb(s_demo_ch_btn[0], demo_ch_cb, LV_EVENT_CLICKED, (void *)(intptr_t)SIM_CH_UWB);
+    s_demo_lbl_uwb = mk_label(pg[0], "--", F_NUM58, C_PRIMARY, 12, 26, 220, LV_TEXT_ALIGN_LEFT);
     mk_label(pg[0], "cm", F_CN20, C_MUTED, 160, 66, 60, LV_TEXT_ALIGN_LEFT);
-    s_demo_lbl_phase = mk_label(pg[0], "当前阶段：上坡", F_CN14, C_WARN, 12, 98, 420, LV_TEXT_ALIGN_LEFT);
+    s_demo_lbl_phase = mk_label(pg[0], "当前阶段：—", F_CN14, C_WARN, 12, 98, 500, LV_TEXT_ALIGN_LEFT);
     s_demo_bar_uwb = lv_bar_create(pg[0]);
     lv_obj_set_pos(s_demo_bar_uwb, 12, 130);
     lv_obj_set_size(s_demo_bar_uwb, 460, 16);
@@ -1553,31 +1661,35 @@ static void demo_popup_show(void)
     lv_obj_set_style_radius(s_demo_bar_uwb, 8, LV_PART_MAIN);
     lv_obj_set_style_radius(s_demo_bar_uwb, 8, LV_PART_INDICATOR);
     lv_bar_set_value(s_demo_bar_uwb, 0, LV_ANIM_OFF);
+    s_demo_lbl_alt[0] = mk_label(pg[0], "", F_CN14, C_TEXT, 12, 154, 660, LV_TEXT_ALIGN_LEFT);
     mk_label(pg[0],
-             "模拟数据源 30 秒一轮：140cm → 20cm 渐近停车 → 起步驶离到 140cm\n"
-             "关闭「数据源：模拟」后为真实 UWB 读数：手动移动 UWB 模块，数值随之变化",
-             F_CN12, C_DIM, 12, 164, 480, LV_TEXT_ALIGN_LEFT);
-    mk_label(pg[0], "UWB 测距\n┈┈┈┈┈→\n保险杠前距", F_CN14, C_MUTED, 520, 120, 170, LV_TEXT_ALIGN_CENTER);
+             "模拟：30 秒一轮 140cm → 20cm 渐近停车 → 起步驶离到 140cm\n"
+             "实时：真实 UWB 读数，移动 UWB 模块/标签，数值随之变化",
+             F_CN12, C_DIM, 12, 192, 500, LV_TEXT_ALIGN_LEFT);
+    mk_label(pg[0], "UWB 测距\n┈┈┈┈┈→\n保险杠前距", F_CN14, C_MUTED, 520, 130, 170, LV_TEXT_ALIGN_CENTER);
 
     /* —— 页 2：MPU6050 姿态 —— */
     mk_label(pg[1], "坡度角 pitch · MPU6050 六轴姿态", F_CN14, C_MUTED, 12, 4, 420, LV_TEXT_ALIGN_LEFT);
-    s_demo_lbl_pitch = mk_label(pg[1], "0", F_NUM58, C_PRIMARY, 12, 26, 200, LV_TEXT_ALIGN_LEFT);
+    s_demo_ch_btn[1] = mk_btn(pg[1], "数据源：模拟", 540, 2, 160, 32, C_OK, ui_cn_font_n(14));
+    lv_obj_add_event_cb(s_demo_ch_btn[1], demo_ch_cb, LV_EVENT_CLICKED, (void *)(intptr_t)SIM_CH_MPU);
+    s_demo_lbl_pitch = mk_label(pg[1], "--", F_NUM58, C_PRIMARY, 12, 26, 200, LV_TEXT_ALIGN_LEFT);
     mk_label(pg[1], "°", F_CN20, C_MUTED, 120, 62, 40, LV_TEXT_ALIGN_LEFT);
-    s_demo_lbl_roll = mk_label(pg[1], "横滚 roll：0.0°", F_CN14, C_WARN, 12, 98, 400, LV_TEXT_ALIGN_LEFT);
+    s_demo_lbl_roll = mk_label(pg[1], "横滚 roll：--", F_CN14, C_WARN, 12, 98, 400, LV_TEXT_ALIGN_LEFT);
     s_demo_bar_pitch = lv_bar_create(pg[1]);
     lv_obj_set_pos(s_demo_bar_pitch, 12, 130);
     lv_obj_set_size(s_demo_bar_pitch, 460, 16);
-    lv_bar_set_range(s_demo_bar_pitch, 0, 70);      /* 0.1° 步进，量程 0~7° */
+    lv_bar_set_range(s_demo_bar_pitch, -30, 70);      /* 0.1° 步进，-3° ~ 7° */
     lv_obj_set_style_bg_color(s_demo_bar_pitch, C_DISABLED, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_demo_bar_pitch, C_PRIMARY, LV_PART_INDICATOR);
     lv_obj_set_style_radius(s_demo_bar_pitch, 8, LV_PART_MAIN);
     lv_obj_set_style_radius(s_demo_bar_pitch, 8, LV_PART_INDICATOR);
     lv_bar_set_value(s_demo_bar_pitch, 0, LV_ANIM_OFF);
+    s_demo_lbl_alt[1] = mk_label(pg[1], "", F_CN14, C_TEXT, 12, 154, 660, LV_TEXT_ALIGN_LEFT);
     mk_label(pg[1],
-             "模拟数据源 30 秒一轮：0° → 上坡 7° → 停车回到 0°\n"
-             "关闭「数据源：模拟」后为真实 MPU6050：倾斜板子/模块，坡度角实时变化",
-             F_CN12, C_DIM, 12, 164, 480, LV_TEXT_ALIGN_LEFT);
-    mk_label(pg[1], "0°平路\n7°上坡\n停车回平", F_CN14, C_MUTED, 520, 110, 170, LV_TEXT_ALIGN_CENTER);
+             "模拟：30 秒一轮 0° → 上坡 7° → 停车回到 0°\n"
+             "实时：真实 MPU6050（已做零偏标定，上电静止姿态=0°），倾斜板子数值实时变化",
+             F_CN12, C_DIM, 12, 192, 500, LV_TEXT_ALIGN_LEFT);
+    mk_label(pg[1], "0°平路\n7°上坡\n停车回平", F_CN14, C_MUTED, 520, 130, 170, LV_TEXT_ALIGN_CENTER);
 
     /* —— 页 3：CAM 车边距 —— */
     s_demo_cam_canvas = lv_canvas_create(pg[2]);
@@ -1587,18 +1699,25 @@ static void demo_popup_show(void)
     lv_obj_set_style_bg_color(s_demo_cam_canvas, lv_color_hex(0x0B1220), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s_demo_cam_canvas, 255, LV_PART_MAIN);
 
-    mk_label(pg[2], "车边距 · CAM 图像识别", F_CN14, C_MUTED, 344, 8, 340, LV_TEXT_ALIGN_LEFT);
-    s_demo_lbl_right = mk_label(pg[2], "--", F_NUM58, C_WARN, 344, 30, 170, LV_TEXT_ALIGN_LEFT);
-    mk_label(pg[2], "cm", F_CN20, C_MUTED, 490, 70, 50, LV_TEXT_ALIGN_LEFT);
-    s_demo_lbl_camstate = mk_label(pg[2], "等待摄像头画面…", F_CN12, C_DIM,
-                                   344, 120, 350, LV_TEXT_ALIGN_LEFT);
+    mk_label(pg[2], "车边距 · CAM 图像识别", F_CN14, C_MUTED, 344, 8, 220, LV_TEXT_ALIGN_LEFT);
+    s_demo_ch_btn[2] = mk_btn(pg[2], "数据源：实时传感器", 556, 2, 150, 30, C_CARD2, ui_cn_font_n(12));
+    lv_obj_add_event_cb(s_demo_ch_btn[2], demo_ch_cb, LV_EVENT_CLICKED, (void *)(intptr_t)SIM_CH_CAM);
+    s_demo_lbl_right = mk_label(pg[2], "--", F_NUM58, C_WARN, 344, 36, 170, LV_TEXT_ALIGN_LEFT);
+    mk_label(pg[2], "cm", F_CN20, C_MUTED, 490, 76, 50, LV_TEXT_ALIGN_LEFT);
+    s_demo_lbl_camstate = mk_label(pg[2], "摄像头启动中…", F_CN12, C_DIM,
+                                   344, 122, 352, LV_TEXT_ALIGN_LEFT);
+    s_demo_lbl_vision = mk_label(pg[2], "", F_CN12, C_TEXT,
+                                 344, 142, 352, LV_TEXT_ALIGN_LEFT);
+    s_demo_lbl_alt[2] = mk_label(pg[2], "", F_CN12, C_WARN,
+                                 344, 164, 352, LV_TEXT_ALIGN_LEFT);
     mk_label(pg[2],
-             "采集 640×480 → 下采样显示 320×240\n"
-             "可把手机照片（车道/边线）对准摄像头测试\n"
-             "识别算法：边线检测（开发中）",
-             F_CN12, C_DIM, 344, 168, 350, LV_TEXT_ALIGN_LEFT);
+             "识别：灰度→Canny→Hough 边线→参考行交点→cm\n"
+             "绿=识别边线 黄=车身参考列x0 红=车边距\n"
+             "把手机里的车道边线照片对准摄像头测试",
+             F_CN12, C_DIM, 344, 198, 352, LV_TEXT_ALIGN_LEFT);
 
     demo_select_tab(0);
+    for (int i = 0; i < 3; i++) demo_refresh_ch_btn(i);
     s_demo_timer = lv_timer_create(demo_timer_cb, 50, NULL);
     demo_timer_cb(NULL);
 
