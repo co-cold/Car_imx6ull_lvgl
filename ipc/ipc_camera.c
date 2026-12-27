@@ -22,6 +22,7 @@ static int   g_frame_size = 0;
 static ipc_camera_frame_cb_t g_user_cb = NULL;
 static void *g_user_data = NULL;
 static int   g_service_connected = 0;
+static int   g_cap_w = 0, g_cap_h = 0;
 
 static void ipc_camera_dispatch(int timeout_ms);
 
@@ -93,6 +94,8 @@ int ipc_camera_init(const char *bus_address,
     dbus_error_init(&err);
 
     g_frame_size = width * height * 2;
+    g_cap_w = width;
+    g_cap_h = height;
 
     g_conn = ipc_base_connect(bus_address);
     if (!g_conn) return -1;
@@ -198,6 +201,34 @@ int ipc_camera_get_frame(uint8_t *dst, int max_size)
 
     int copy_size = g_frame_size < max_size ? g_frame_size : max_size;
     memcpy(dst, g_shm_ptr, copy_size);
+    return 0;
+}
+
+int ipc_camera_get_frame_downscaled(uint8_t *dst, int dw, int dh)
+{
+    if (!g_shm_ptr && g_frame_size > 0) {
+        g_shm_fd = shm_open(CAMERA_SHM_NAME, O_RDONLY, 0666);
+        if (g_shm_fd >= 0) {
+            g_shm_ptr = mmap(NULL, g_frame_size, PROT_READ, MAP_SHARED, g_shm_fd, 0);
+            if (g_shm_ptr == MAP_FAILED) { close(g_shm_fd); g_shm_fd = -1; g_shm_ptr = NULL; }
+        }
+    }
+    if (!g_shm_ptr || !dst || g_cap_w <= 0 || g_cap_h <= 0 || dw <= 0 || dh <= 0) return -1;
+    const uint16_t *src = (const uint16_t *)g_shm_ptr;
+    uint16_t *out = (uint16_t *)dst;
+    for (int y = 0; y < dh; y++) {
+        int sy = (int)((long)y * g_cap_h / dh);
+        const uint16_t *row = src + (size_t)sy * g_cap_w;
+        uint16_t *orow = out + (size_t)y * dw;
+        int sx = 0, step = g_cap_w / dw;
+        int rem = g_cap_w % dw, acc = 0;
+        for (int x = 0; x < dw; x++) {
+            orow[x] = row[sx];
+            acc += rem;
+            sx += step;
+            if (acc >= dw) { acc -= dw; sx += 1; }
+        }
+    }
     return 0;
 }
 

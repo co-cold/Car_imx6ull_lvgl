@@ -14,6 +14,7 @@
 #include "custom_cam.h"
 #include "custom_font.h"
 #include "dev/sensor_fusion.h"
+#include "dev/sim_sensor.h"
 #include "dev/scoring_engine.h"
 #include "dev/storage_mgr.h"
 #include "ipc/ipc_obd2.h"
@@ -154,6 +155,16 @@ static void carTrain_timer_cb(lv_timer_t *timer)
     int ret = sensor_fusion_get_data(&data);
     if (ret != 0) return;
 
+    /* 1.0 演示模拟数据源：板子静止时 UWB/IMU 数据不变，模拟值（默认开）
+     *     驱动仪表 + 评分状态机；演示弹窗可关掉看真实传感器值 */
+    if (sim_sensor_enabled()) {
+        sim_sensor_apply(&data);
+    } else if (!data.right_valid) {
+        /* 真实 CAM 边距未接入前：右边距回退为 UWB 距离（旧行为） */
+        data.right_distance_cm = data.distance_cm;
+        data.right_valid       = data.uwb_valid;
+    }
+
     /* 1.1 场景同步：STM32 无按键自动循环，任何时刻点「开始训练」都可能落在场景中途
      *     或已完成态。先等它切到新场景起点（done=0 且 phase=0）才正式计分，
      *     保证每次训练都从场景开头完整跑到 0x362.D2=1。 */
@@ -194,7 +205,8 @@ static void carTrain_timer_cb(lv_timer_t *timer)
     /* 2.5 10Hz→20Hz 高频 CSV 曲线落盘（待完成工作.txt 第六节） */
     storage_csv_append(g_carTrain.csv_id,
                        (uint64_t)data.last_update_ms,
-                       data.distance_cm, data.distance_cm,
+                       data.distance_cm,
+                       data.right_valid ? data.right_distance_cm : data.distance_cm,
                        scoring_engine_get_rollback_distance(),
                        data.vehicle_speed_kmh, data.engine_rpm,
                        (data.engine_rpm < 200) ? 1 : 0);
@@ -222,9 +234,9 @@ static void carTrain_timer_cb(lv_timer_t *timer)
         set_label_text(ui->screen_carTrain_slope_label_frontNum, "--");
     }
 
-    /* 右边距（暂用距离替代，实际需要两个 UWB） */
-    if (data.uwb_valid) {
-        set_label_text(ui->screen_carTrain_slope_label_rightNum, "%.0f", data.distance_cm);
+    /* 右边距（CAM 识别 / 演示模拟） */
+    if (data.right_valid) {
+        set_label_text(ui->screen_carTrain_slope_label_rightNum, "%.0f", data.right_distance_cm);
     } else {
         set_label_text(ui->screen_carTrain_slope_label_rightNum, "--");
     }
@@ -547,4 +559,9 @@ void carTrain_slope_deinit(void)
     g_carTrain.paused        = false;
     g_carTrain.result_ready  = false;
     memset(&g_carTrain, 0, sizeof(g_carTrain));
+}
+int carTrain_camera_is_running(void)
+{
+    return (g_carTrain.cam &&
+            camera_ui_get_state(g_carTrain.cam) == CAMERA_UI_RUNNING) ? 1 : 0;
 }

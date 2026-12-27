@@ -14,6 +14,11 @@
 // 全局摄像头UI管理器
 static camera_ui_t *cam_ui = NULL;
 
+/* 采集分辨率：卡尺寸显示只用 176x144，但低分辨率下采集无法识别；
+ * 改为 640x480 采集（camera_service 原生支持），显示时下采样到 canvas 尺寸 */
+#define CAM_CAP_W 640
+#define CAM_CAP_H 480
+
 // 状态转字符串函数
 const char* camera_ui_state_to_string(camera_ui_state_t state) {
     switch (state) {
@@ -34,7 +39,8 @@ static void camera_display_timer_cb(lv_timer_t *timer) {
         return;
     }
 
-    if (ipc_camera_get_frame(camera_ui->display_buffer, camera_ui->buffer_size) == 0) {
+    if (ipc_camera_get_frame_downscaled(camera_ui->display_buffer,
+                                        camera_ui->width, camera_ui->height) == 0) {
         lv_obj_invalidate(camera_ui->display_canvas);
     }
 }
@@ -56,15 +62,15 @@ camera_ui_t* camera_ui_init(lv_obj_t *display_canvas, const char *device, int wi
 
     // 通过 service_manager 按需启动 camera_service（传分辨率）
     char w_str[8], h_str[8];
-    snprintf(w_str, sizeof(w_str), "%d", width);
-    snprintf(h_str, sizeof(h_str), "%d", height);
+    snprintf(w_str, sizeof(w_str), "%d", CAM_CAP_W);
+    snprintf(h_str, sizeof(h_str), "%d", CAM_CAP_H);
     if (svc_start_args("camera", w_str, h_str) != 0) {
         printf("错误: 无法启动 camera_service\n");
         return NULL;
     }
 
     // 初始化 IPC 连接
-    if (ipc_camera_init(PROTO_BUS_ADDRESS, width, height, NULL, NULL) != 0) {
+    if (ipc_camera_init(PROTO_BUS_ADDRESS, CAM_CAP_W, CAM_CAP_H, NULL, NULL) != 0) {
         printf("警告: IPC Camera 初始化失败，摄像头不可用\n");
     }
     

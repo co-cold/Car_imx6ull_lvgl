@@ -27,6 +27,8 @@ typedef struct {
     float    distance_cm;                  // UWB 滤波后距离（厘米）
     float    distance_raw_mm;              // UWB 原始距离（毫米）
     float    distance_change_rate_cms;     // UWB 变化率（cm/s，正值=远离）
+    float    right_distance_cm;            // 右边距（CAM 识别 / 演示模拟）
+    bool     right_valid;                  // 右边距数据有效
 
     /* —— 倒车速度（UWB + MPU6050 加权融合） —— */
     float    speed_fused_cms;              // 融合速度（cm/s）

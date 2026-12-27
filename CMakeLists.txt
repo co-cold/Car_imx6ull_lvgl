@@ -130,6 +130,7 @@ set(DEV_SOURCES "${PROJECT_SOURCE_DIR}/dev/camera_hardware.c")
 set(FUSION_SOURCES
     "${PROJECT_SOURCE_DIR}/dev/sensor_fusion.c"
     "${PROJECT_SOURCE_DIR}/dev/can_if.c"
+    "${PROJECT_SOURCE_DIR}/dev/sim_sensor.c"
     "${PROJECT_SOURCE_DIR}/dev/reverse_training.c"
     "${PROJECT_SOURCE_DIR}/dev/scoring_engine.c"
     "${PROJECT_SOURCE_DIR}/dev/storage_mgr.c"

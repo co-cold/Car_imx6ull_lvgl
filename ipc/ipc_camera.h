@@ -30,6 +30,9 @@ int ipc_camera_stop(void);
 
 int ipc_camera_get_frame(uint8_t *dst, int max_size);
 
+/* 从采集帧（如 640x480 RGB565）下采样到 dw x dh 的 RGB565 缓冲（最近邻），供 LVGL canvas 缩放显示 */
+int ipc_camera_get_frame_downscaled(uint8_t *dst, int dw, int dh);
+
 void ipc_camera_deinit(void);
 
 #endif

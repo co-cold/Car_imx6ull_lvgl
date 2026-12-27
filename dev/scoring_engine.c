@@ -187,10 +187,10 @@ static void check_R04(const Fusion_Data_t *data)
 /* R05: 右边距 >50cm → 不合格 */
 static void check_R05(const Fusion_Data_t *data)
 {
-    if (!data->uwb_valid) return;
-    if (data->distance_cm > g_engine.cfg.right_fail_cm && g_engine.state >= TRAIN_STOP) {
+    if (!data->right_valid) return;
+    if (data->right_distance_cm > g_engine.cfg.right_fail_cm && g_engine.state >= TRAIN_STOP) {
         char desc[64];
-        snprintf(desc, sizeof(desc), "车身距边线 %.0f cm", data->distance_cm);
+        snprintf(desc, sizeof(desc), "车身距边线 %.0f cm", data->right_distance_cm);
         push_event(RULE_RIGHT_OVER, desc, 0, true);
     }
 }
@@ -198,8 +198,8 @@ static void check_R05(const Fusion_Data_t *data)
 /* R06: 右边距 30-50cm → 扣10分 */
 static void check_R06(const Fusion_Data_t *data)
 {
-    if (!data->uwb_valid) return;
-    float dist = data->distance_cm;
+    if (!data->right_valid) return;
+    float dist = data->right_distance_cm;
     if (dist > g_engine.cfg.right_warn_cm && dist <= g_engine.cfg.right_fail_cm
         && g_engine.state >= TRAIN_STOP) {
         char desc[64];
@@ -301,9 +301,9 @@ static void check_R13(const Fusion_Data_t *data)
 /* R14: 压道路边缘实线 → 不合格 */
 static void check_R14(const Fusion_Data_t *data)
 {
-    if (!data->uwb_valid) return;
+    if (!data->right_valid) return;
     /* 右边距 ≤ 0 视为压线 */
-    if (data->distance_cm <= 0 && g_engine.state >= TRAIN_UPHILL) {
+    if (data->right_distance_cm <= 0 && g_engine.state >= TRAIN_UPHILL) {
         push_event(RULE_LINE_TOUCH, "压道路边缘实线", 0, true);
     }
 }
@@ -613,7 +613,9 @@ int scoring_engine_stop(score_result_t *result)
     result->passed                = (result->total_score >= 80) && (fatal == 0);
     result->final_rollback_cm     = g_engine.rollback_cm;
     result->final_front_deviation = g_engine.last_data.distance_cm;
-    result->final_right_margin    = g_engine.last_data.distance_cm;
+    result->final_right_margin    = g_engine.last_data.right_valid
+                                        ? g_engine.last_data.right_distance_cm
+                                        : g_engine.last_data.distance_cm;
     result->elapsed_time_s        = (uint32_t)
         ((g_engine.train_end_ms - g_engine.train_start_ms) / 1000);
     snprintf(result->student_id, sizeof(result->student_id), "%s",

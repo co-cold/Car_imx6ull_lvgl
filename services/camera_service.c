@@ -24,7 +24,7 @@
 
 #define CAM_WIDTH_DEFAULT   640
 #define CAM_HEIGHT_DEFAULT  480
-#define CAM_FPS     30
+#define CAM_FPS     15
 #define CAM_DEVICE  "/dev/video1"
 
 static volatile int g_running = 1;
