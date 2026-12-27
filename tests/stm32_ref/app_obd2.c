@@ -12,8 +12,17 @@
  *      接收侧多帧重组 + 流控应答，发送侧长响应（Mode 09 VIN）分段发送；
  *   2) SAE J1979 编码严格对齐板端解析（修了 rpm 与 throttle 两处历史错配）；
  *   3) PASS / VIOLATION 两套单次剧本 + 0x362 场景帧（完成标志给板端落库用）；
- *   4) 统一 door_closed 语义，剧本跑完停在 FINISH 不再无限循环。
+ *   4) 统一 door_closed 语义，剧本跑完停在 FINISH 不再无限循环；
+ *   5) 场景数据与板端 sim_sensor.c 的 30s 模拟传感器曲线（前距/坡度）逐段时间对齐，
+ *      默认单次运行（不自动循环），由板端 0x363(0x01) 复位重跑。
  */
+
+/* 单次运行：跑完停在 FINISH（done=1）等板端 0x363 复位，不再自动循环切换 A/B。
+ * 需要无人循环演示时把 OBD2_AUTO_LOOP_DEFAULT 改回 1 即可。 */
+#ifndef OBD2_AUTO_LOOP_DEFAULT
+#define OBD2_AUTO_LOOP_DEFAULT   0
+#endif
+#define OBD2_LOOP_HOLD_MS        4000U   /* 自动循环模式下每套剧本跑完保持 4s（done=1） */
 
 /* ==================== 场景阶段表 ====================
  * 每个阶段给出该阶段结束时的目标车速/转速/节气门，阶段内线性过渡，
@@ -34,28 +43,40 @@ typedef struct {
     const char *name;
 } scene_step_t;
 
-/* ---- 场景 A：合格（安全带/车门/转向灯/手刹/空挡全部到位，不熄火） ---- */
+/* ---- 场景 A：合格（30s 单次，与板端 sim_sensor.c 30s 模拟曲线时间轴对齐） ----
+ * 板端模拟传感器曲线（周期 30s，见 dev/sim_sensor.c）：
+ *   0-8s   上坡：   pitch 0→7°，前距 140→60cm   -> A0：D1 起步爬坡，车速 0→15
+ *   8-16s  坡顶：   pitch 7°，  前距 60→20cm    -> A1：D1 减速贴线，车速 15→0
+ *  16-22s  停车：   pitch 7→0°，前距 20cm       -> A2：定点停车，空挡+手刹，车速 0
+ *  22-26s  准备：   pitch 0°，  前距 20cm       -> A3：准备起步，空挡+手刹，车速 0
+ *  26-30s  驶离：   pitch 0°，  前距 20→140cm   -> A4：D1 起步驶离，车速 0→15
+ * 合计 30000ms：车速为 0 的区间正好覆盖 16~26s（前距保持 20cm），
+ * 26s 才开始加速（与视频曲线“前距开始变大”时刻一致），避免“UWB 不动车速还涨”。
+ */
 static const scene_step_t g_scene_pass[] = {
 /* dur  gear brake hb belt door turn thr spd rpm  dtc name */
-  { 3000, OBD2_GEAR_P,  1,1,1,1,0,  0,  0,  800,0, "A0_READY"    },
-  { 4000, OBD2_GEAR_N,  1,1,1,1,1, 20,  0, 1600,0, "A1_IGNITION" }, /* 左转灯开足 4s */
-  { 6000, OBD2_GEAR_D1, 0,0,1,1,1, 35, 20, 2200,0, "A2_UPHILL"   },
-  { 3000, OBD2_GEAR_N,  1,1,1,1,1,  0,  0,  900,0, "A3_BRAKE"    }, /* 停车即空挡+手刹，避免 R10/R15 */
-  { 4000, OBD2_GEAR_N,  0,1,1,1,1,  0,  0,  800,0, "A4_STOP"     }, /* 空挡+手刹 */
-  { 5000, OBD2_GEAR_D1, 0,0,1,1,1, 35, 15, 2000,0, "A5_HILLSTART"},
-  { 3000, OBD2_GEAR_D1, 0,0,1,1,1, 30, 15, 1800,0, "A6_FINISH"   }, /* 全程保持转向灯，避免 R11 */
+  { 8000, OBD2_GEAR_D1, 0,0,1,1,1, 35, 15, 2200,0, "A0_UPHILL"   }, /* 0-8s  上坡，左转灯常开 */
+  { 8000, OBD2_GEAR_D1, 0,0,1,1,1, 15,  0, 1200,0, "A1_CREEP"    }, /* 8-16s 坡顶减速到 0 */
+  { 6000, OBD2_GEAR_N,  1,1,1,1,1,  0,  0,  800,0, "A2_STOP"     }, /* 16-22s 停车：空挡+手刹，避免 R10/R15 */
+  { 4000, OBD2_GEAR_N,  1,1,1,1,1,  0,  0,  800,0, "A3_READY"    }, /* 22-26s 准备起步，车速仍为 0 */
+  { 4000, OBD2_GEAR_D1, 0,0,1,1,1, 35, 15, 2000,0, "A4_START"    }, /* 26-30s 起步驶离，转向灯常开避免 R11 */
 };
 
-/* ---- 场景 B：违规（反推 R01/R02/R10/R11/R13/R15/R16） ---- */
+/* ---- 场景 B：违规（30s 单次，同样对齐 sim_sensor 30s 曲线；反推 R01/R02/R10/R11/R13/R15/R16） ----
+ *   0-8s   上坡：未系带+车门开（R01/R02），无转向灯，D1 车速 0→15
+ *   8-16s  坡顶：D1 减速 15→0，其余违规保持
+ *  16-20s  停车：D1 不挂空挡（R15）+不拉手刹（R10），车速 0（前距 20cm）
+ *  20-22s  熄火：rpm 800→0（R13）
+ *  22-26s  熄火保持：车速 0（仍对应前距 20cm）
+ *  26-30s  起步：错挂 D 档（R16）+无转向灯（R11）+DTC，车速 0→15（前距 20→140cm）
+ */
 static const scene_step_t g_scene_violation[] = {
-  { 4000, OBD2_GEAR_P,  1,1,0,0,0,  0,  0,  800,0, "B0_BAD_PREP" }, /* 未系带+车门开 */
-  { 3000, OBD2_GEAR_N,  1,1,1,0,0, 20,  0, 1600,0, "B1_IGNITION" }, /* 车门仍开、无转向灯 */
-  { 5000, OBD2_GEAR_D1, 0,0,1,0,0, 35, 20, 2200,0, "B2_UPHILL"   },
-  { 3000, OBD2_GEAR_D1, 1,0,1,0,0,  0,  0,  900,0, "B3_BRAKE"    },
-  { 4000, OBD2_GEAR_D1, 0,0,1,0,0,  0,  0,  800,0, "B4_BAD_STOP" }, /* 未挂空挡、未拉手刹 */
-  { 2000, OBD2_GEAR_D1, 0,0,1,0,0,  0,  0,    0,0, "B5_STALL"    }, /* 熄火：rpm→0 */
-  { 5000, OBD2_GEAR_D,  0,0,1,0,0, 35, 15, 2000,1, "B6_BAD_START"}, /* 错档、无转向灯、DTC */
-  { 2000, OBD2_GEAR_D,  0,0,1,0,0, 30, 15, 1800,1, "B7_FINISH"   },
+  { 8000, OBD2_GEAR_D1, 0,0,0,0,0, 35, 15, 2200,0, "B0_UPHILL"   }, /* 0-8s  未系带+车门开 */
+  { 8000, OBD2_GEAR_D1, 0,0,0,0,0, 15,  0, 1200,0, "B1_CREEP"    }, /* 8-16s 坡顶减速到 0 */
+  { 4000, OBD2_GEAR_D1, 1,0,0,0,0,  0,  0,  800,0, "B2_BAD_STOP" }, /* 16-20s 未挂空挡、未拉手刹 */
+  { 2000, OBD2_GEAR_D1, 1,0,0,0,0,  0,  0,    0,1, "B3_STALL"    }, /* 20-22s 熄火：rpm→0 */
+  { 4000, OBD2_GEAR_D1, 1,0,0,0,0,  0,  0,    0,1, "B4_STALL_HOLD" }, /* 22-26s 熄火保持（前距 20cm） */
+  { 4000, OBD2_GEAR_D,  0,0,0,0,0, 35, 15, 2000,1, "B5_BAD_START"}, /* 26-30s 错档、无转向灯、DTC */
 };
 
 typedef struct {
@@ -84,6 +105,8 @@ static uint32_t     g_phase_ms;
 static obd2_mode_t  g_mode  = OBD2_MODE_AUTO;
 static uint8_t      g_pause = 0;
 static uint8_t      g_done  = 0;      /* 剧本单次完成标志 */
+static uint8_t      g_auto_loop = OBD2_AUTO_LOOP_DEFAULT;
+static uint32_t     g_done_hold_ms = 0;
 
 /* 阶段内线性插值起点 */
 static uint8_t      g_from_speed, g_from_throttle;
@@ -164,7 +187,17 @@ static void Obd2_SimStep(uint32_t dt_ms)
         if (g_veh.rpm > 3000U) g_veh.rpm = 3000U;
         return;
     }
-    if (g_done) return;   /* 单次剧本跑完即停，不再回环 */
+    if (g_done) {
+        if (!g_auto_loop) return;   /* 单次模式：跑完停在 FINISH */
+        g_done_hold_ms += dt_ms;
+        if (g_done_hold_ms >= OBD2_LOOP_HOLD_MS) {
+            uint8_t next = (uint8_t)((g_scene_idx + 1U) % OBD2_SCENE_COUNT);
+            Svc_Uart_Printf(&svc_interface.uart,
+                "[OBD2] AUTO-LOOP -> %s\r\n", g_scenes[next].title);
+            Obd2_SetScenario(next);
+        }
+        return;
+    }
 
     sc = &g_scenes[g_scene_idx];
     if (g_phase >= sc->count) { g_done = 1; return; }
@@ -181,10 +214,11 @@ static void Obd2_SimStep(uint32_t dt_ms)
     g_veh.left_turn   = st->turn_left;
     g_veh.dtc_present = st->dtc;
 
-    /* 模拟量：阶段内线性过渡 */
+    /* 模拟量：阶段内线性过渡（目标 rpm=0 视为熄火：瞬间掉到 0，不做慢速斜坡，
+     * 否则板端 R13「转速从 >500 掉到 <200」的熄火判据在斜坡中永远不满足） */
     g_veh.speed    = lerp_u8 (g_from_speed,    st->speed,    g_phase_ms, st->dur_ms);
     g_veh.throttle = lerp_u8 (g_from_throttle, st->throttle, g_phase_ms, st->dur_ms);
-    g_veh.rpm      = lerp_u16(g_from_rpm,      st->rpm,      g_phase_ms, st->dur_ms);
+    g_veh.rpm      = (st->rpm == 0U) ? 0U : lerp_u16(g_from_rpm, st->rpm, g_phase_ms, st->dur_ms);
     g_veh.coolant  = (uint8_t)(85U + (HAL_GetTick() / 1000U) % 3U);
 
     if (g_phase_ms >= st->dur_ms) {
@@ -441,6 +475,17 @@ static void isotp_handle_frame(const CAN_RxMsg_t *rx)
 static void Obd2_HandleCanFrame(CAN_RxMsg_t *rx)
 {
     uint32_t id = rx->id;
+
+    /* 板端训练控制帧 0x363：D0=0x01 → 当前场景复位到阶段 0 从头开始。
+     * 板端点「开始训练」时发这一帧，两边据此对齐：板端随后看到
+     * 0x362 phase=0 && done=0 即开始计分，不再靠运气等循环场景。 */
+    if (id == OBD2_ID_TRAIN_CTRL && rx->len >= 1 && rx->data[0] == 0x01U) {
+        Obd2_ResetScenario();
+        Svc_Uart_Printf(&svc_interface.uart,
+            "[TRAIN] START flag <- board, restart %s\r\n", g_scenes[g_scene_idx].title);
+        return;
+    }
+
     /* 功能寻址 0x7DF 或物理寻址 0x7E0~0x7E7 */
     if (id == OBD2_ID_FUNC_REQUEST ||
         (id >= OBD2_ID_PHYS_REQ_MIN && id <= OBD2_ID_PHYS_REQ_MAX)) {
@@ -458,6 +503,7 @@ void Obd2_SetScenario(uint8_t idx)
     g_phase     = 0;
     g_phase_ms  = 0;
     g_done      = 0;
+    g_done_hold_ms = 0;
     g_pause     = 0;
     g_from_speed    = 0;
     g_from_throttle = 0;
@@ -491,6 +537,15 @@ void Obd2_ResetScenario(void)
     Obd2_SetScenario(g_scene_idx);
 }
 
+void Obd2_SetAutoLoop(int on)
+{
+    g_auto_loop = (uint8_t)(on ? 1 : 0);
+    g_done_hold_ms = 0;
+    Svc_Uart_Printf(&svc_interface.uart, "[OBD2] auto-loop %s\r\n",
+                    g_auto_loop ? "ON" : "OFF");
+}
+int Obd2_IsAutoLoop(void) { return (int)g_auto_loop; }
+
 void Obd2_SetMode(obd2_mode_t mode)
 {
     g_mode = mode;
@@ -521,7 +576,8 @@ void App_Obd2_Task(void *argument)
 
     (void)argument;
     Svc_Uart_Printf(&svc_interface.uart,
-        "[OBD2] ISO15765-4/ISO-TP simulator start (11bit 500k)\r\n");
+        "[OBD2] ISO15765-4/ISO-TP simulator start (11bit 500k, auto-loop=%s)\r\n",
+        g_auto_loop ? "ON" : "OFF");
 
     Obd2_SetScenario(OBD2_SCENE_PASS_IDX);
 

@@ -66,18 +66,28 @@ def build(scene):
     steps = parse_steps(scene)
     total = sum(s["dur"] for s in steps) * 1000
     rows, t, phase = [], 0, 0
+    # 与 STM32 Obd2_SimStep 一致：阶段内车速/转速/节气门从上一阶段目标值线性过渡到本阶段目标值
+    from_speed, from_rpm, from_thr = 0.0, 800, 0.0
     for s in steps:
-        for _ in range(s["dur"] * 10):          # 100ms 一个采样点
+        n = s["dur"] * 10                     # 100ms 一个采样点（dur 单位为秒）
+        dur_ms = s["dur"] * 1000
+        for i in range(n):
+            elapsed = (i + 1) * 100
+            k = 1.0 if elapsed >= dur_ms else float(elapsed) / float(dur_ms)
+            speed = from_speed + (s["speed"] - from_speed) * k
+            # 与 STM32 一致：目标 rpm=0 视为熄火，瞬间掉 0（R13 判据需要 >500→<200 的跳变）
+            rpm = 0 if s["rpm"] == 0 else int(round(from_rpm + (s["rpm"] - from_rpm) * k))
+            thr = from_thr + (s["throttle"] - from_thr) * k
             dist, pitch, uwb_speed = uwb_excitation(scene, t, total)
-            speed = s["speed"]
             # 后溜激励叠加到 OBD 车速（引擎在 obd2_valid 时优先取该字段）
             if uwb_speed < 0:
                 speed = uwb_speed
             rows.append("%d,%d,%d,%d,%d,%d,%d,%d,%.1f,%d,%.1f,%.1f,%.1f,%.1f,0" %
                         (t, phase, s["gear"], s["brake"], s["handbrake"],
                          s["seatbelt"], s["door_closed"], s["turn_left"],
-                         speed, s["rpm"], s["throttle"], dist, pitch, uwb_speed))
+                         speed, rpm, thr, dist, pitch, uwb_speed))
             t += 100
+        from_speed, from_rpm, from_thr = float(s["speed"]), int(s["rpm"]), float(s["throttle"])
         phase += 1
     # 末尾 3 个完成帧（对应 0x362.D2=1）：只置 done=1，CAN 字段保持上一阶段，
     # 否则清零会伪造出「未系安全带 / 车门未关 / 熄火」等假违规。
@@ -87,7 +97,7 @@ def build(scene):
         rows.append("%d,%d,%d,%d,%d,%d,%d,%d,%.1f,%d,%.1f,%.1f,%.1f,%.1f,1" %
                     (t, phase - 1, last["gear"], last["brake"], last["handbrake"],
                      last["seatbelt"], last["door_closed"], last["turn_left"],
-                     last["speed"], last["rpm"], last["throttle"],
+                     float(last["speed"]), int(last["rpm"]), float(last["throttle"]),
                      dist, pitch, uwb_speed))
         t += 100
     return rows
