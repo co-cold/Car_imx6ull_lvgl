@@ -47,6 +47,13 @@ int carTrain_is_running(void);
 /* 摄像头预览是否在跑（演示弹窗 CAM 页用） */
 int carTrain_camera_is_running(void);
 
+/* 激励场景选择（0x363.D1 选组）：训练页「场景」按钮循环
+ * 自动轮换 → 随机选组 → A 合格 → B 违规 → C 安全门 → D 停车 → E 熄火 → F 起步 → G 组合 */
+const char *carTrain_cycle_scene_sel(void);   /* 切到下一项，返回切换后的按钮短文本 */
+const char *carTrain_scene_sel_text(void);    /* 当前选择的按钮短文本 */
+const char *carTrain_scene_label(int scene_id); /* 0x362.D0 场景号 1..7 → A_PASS..G_MIXED */
+int   carTrain_get_scenario(void);            /* 本次/最近一次训练的场景号 1..7（0=未知） */
+
 /* 演示弹窗 CAM 页：未训练时临时点亮/释放摄像头预览（训练中调用无效） */
 int  carTrain_camera_preview_start(void);
 void carTrain_camera_preview_stop(void);

@@ -91,6 +91,7 @@ static struct {
     lv_obj_t *slope_body[4];
     lv_obj_t *slope_proto;           /* 诊断面板内 CAN/ISO-TP 帧计数 */
     lv_obj_t *slope_scene;           /* 诊断面板内 场景/相位 */
+    lv_obj_t *scene_btn_label;       /* 训练页底部「场景」按钮文字（0x363.D1 选组） */
     lv_obj_t *diag_event;            /* 诊断面板内 最近事件 */
     lv_obj_t *slope_rules_popup;
     int       selected_subject;
@@ -922,7 +923,7 @@ static void query_show_student(int idx)
         mk_label(row, r->passed ? "合格" : "不合格", F_CN12, r->passed ? C_OK : C_FATAL,
                  6, 38, 68, LV_TEXT_ALIGN_CENTER);
         snprintf(buf, sizeof(buf), "#%d · %s · %s", r->id, q_nn(r->subject),
-                 r->scenario == 2 ? "B_VIOL 违规场景" : "A_PASS 标准场景");
+                 carTrain_scene_label(r->scenario));
         mk_label(row, buf, F_CN14, C_TEXT, 84, 8, 286, LV_TEXT_ALIGN_LEFT);
         snprintf(buf, sizeof(buf), "%s · 用时 %ds · 扣 %d 分（%d 项）",
                  q_nn(r->end_time), r->duration_s, r->total_deduction, r->deduction_count);
@@ -1977,10 +1978,10 @@ static void demo_popup_show(void)
     lv_bar_set_value(s_demo_bar_pitch, 0, LV_ANIM_OFF);
     s_demo_lbl_alt[1] = mk_label(pg[1], "", F_CN14, C_TEXT, 12, 154, 660, LV_TEXT_ALIGN_LEFT);
     mk_label(pg[1],
-             "模拟：30 秒一轮 0° → 上坡 7° → 停车回到 0°\n"
+             "模拟：30 秒一轮 0°→上坡 7°→半坡停车保持 7°→驶离回 0°\n"
              "实时：真实 MPU6050（已做零偏标定，上电静止姿态=0°），倾斜板子数值实时变化",
              F_CN12, C_DIM, 12, 192, 500, LV_TEXT_ALIGN_LEFT);
-    mk_label(pg[1], "0°平路\n7°上坡\n停车回平", F_CN14, C_MUTED, 520, 130, 170, LV_TEXT_ALIGN_CENTER);
+    mk_label(pg[1], "0°平路\n7°上坡\n半坡保持7°", F_CN14, C_MUTED, 520, 130, 170, LV_TEXT_ALIGN_CENTER);
 
     /* —— 页 3：CAM 车边距 —— */
     s_demo_cam_canvas = lv_canvas_create(pg[2]);
@@ -2077,6 +2078,22 @@ static void slope_back_cb(lv_event_t *e)
                           &guider_ui.screen_carTrain_slope_del,
                           setup_scr_screen_carTrain_subject,
                           LV_SCR_LOAD_ANIM_MOVE_RIGHT, 200, 0, false, true);
+}
+
+/* 场景按钮：循环切换 自动轮换→随机选组→A..G 手动锁定；结果持久化，下次开始训练随
+ * 0x363.D1 下发给 STM32（训练进行中点击只提示，不改当前这次已下发的场景） */
+static void slope_scene_cb(lv_event_t *e)
+{
+    (void)e;
+    if (carTrain_is_running()) {
+        carTrain_ui_show_tip("训练进行中：场景选择在下次「开始训练」生效", false);
+        return;
+    }
+    const char *t = carTrain_cycle_scene_sel();
+    if (g_ui.scene_btn_label) lv_label_set_text(g_ui.scene_btn_label, t);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "激励场景：%s（下次开始训练随 0x363.D1 下发）", t);
+    carTrain_ui_show_tip(msg, false);
 }
 
 /* 仪表小卡：标题 + 大号数值 + 单位，返回数值标签 */
@@ -2207,6 +2224,7 @@ void setup_scr_screen_carTrain_slope(lv_ui *ui)
     g_ui.diag_main[0] = g_ui.diag_main[1] = g_ui.diag_panel = NULL;
     g_ui.diag_chip = g_ui.diag_chip_lbl = g_ui.diag_event = NULL;
     g_ui.slope_last_event = g_ui.slope_proto = g_ui.slope_scene = NULL;
+    g_ui.scene_btn_label = NULL;
     for (int i = 0; i < 4; i++) g_ui.slope_body[i] = NULL;
     g_ui.cam_hidden = 0;
     g_ui.diag_open = 0;
@@ -2448,6 +2466,15 @@ void setup_scr_screen_carTrain_slope(lv_ui *ui)
         anim_reg(dbtn);
     }
 
+    /* 底部右侧：激励场景选择（0x363.D1 选组：自动轮换 / 随机 / A~G 手动锁定） */
+    {
+        lv_obj_t *sbtn = mk_btn(scr, carTrain_scene_sel_text(), 684, 382, 104, 40,
+                                C_CARD2, ui_cn_font_n(14));
+        lv_obj_add_event_cb(sbtn, slope_scene_cb, LV_EVENT_CLICKED, ui);
+        g_ui.scene_btn_label = lv_obj_get_child(sbtn, 0);
+        anim_reg(sbtn);
+    }
+
     /* 底部操作提示条（已关闭 LVGL 自带性能/内存监视器，底栏整条可用） */
     lv_obj_t *foot = mk_label(scr, "点摄像头画面可收起/展开 · 点右上「诊断」展开车身状态与 CAN/ISO-TP 链路",
                               F_CN12, C_DIM, 20, 440, 760, LV_TEXT_ALIGN_CENTER);
@@ -2549,10 +2576,9 @@ void setup_scr_screen_carTrain_score(lv_ui *ui)
     storage_summary_t sum;
     int have_sum = (storage_get_summary(r->student_id, &sum) == 0);
     Obd2_Data_t obd;
-    const char *scene_name = "A_PASS";
-    if (ipc_obd2_get_data(&obd) == 0 && obd.scenario == 2) {
-        scene_name = "B_VIOL";
-    }
+    int scene_id = carTrain_get_scenario();
+    if (scene_id <= 0 && ipc_obd2_get_data(&obd) == 0) scene_id = obd.scenario;
+    const char *scene_name = carTrain_scene_label(scene_id);
     if (have_sum) {
         snprintf(overview, sizeof(overview),
                  "用时：%u 秒\n"
@@ -2738,10 +2764,9 @@ void carTrain_ui_set_protocol(const Obd2_Data_t *obd)
     lv_obj_set_style_text_color(g_ui.slope_proto, C_TEXT, LV_PART_MAIN);
     if (g_ui.slope_scene) {
         lv_label_set_text_fmt(g_ui.slope_scene, "场景 %s · 相位 P%02d",
-                              obd->scenario == 2 ? "B_VIOL" : "A_PASS",
-                              obd->phase);
+                              carTrain_scene_label(obd->scenario), obd->phase);
         lv_obj_set_style_text_color(g_ui.slope_scene,
-                                    obd->scenario == 2 ? C_WARN : C_OK,
+                                    obd->scenario == 1 ? C_OK : C_WARN,
                                     LV_PART_MAIN);
     }
 }

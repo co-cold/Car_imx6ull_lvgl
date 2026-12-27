@@ -30,6 +30,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
+#include <unistd.h>
 
 /* ========== 全局状态 ========== */
 /* 定时器句柄独立保存：g_carTrain 会在 deinit 里整体 memset，若把 lv_timer_t* 放在
@@ -52,7 +53,7 @@ static struct {
     volatile int    scene_done;      /* 0x362.D2 完成标志（D-Bus 线程只置位，LVGL 定时器消费） */
     bool            syncing;         /* 已点开始，等待 STM32 新场景起点(done=0 且 phase=0)再正式计分 */
     int             csv_id;          /* 本次训练 CSV 曲线文件编号 */
-    int             scenario;        /* 当前激励场景（1=A 合格, 2=B 违规） */
+    int             scenario;        /* 当前激励场景 0x362.D0：1=A..7=G（见 carTrain_scene_label） */
 } g_carTrain;
 
 /* ========== 剧本完成回调（来自 obd2_service 的 ScenarioDone 信号） ==========
@@ -64,6 +65,105 @@ static void on_scene_done(int scenario, int phase_count, int violation_mask, voi
     g_carTrain.scene_done = 1;
     printf("[carTrain] ScenarioDone from STM32: scenario=%d mask=0x%02X -> 自动结束训练并落库\n",
            scenario, (unsigned)violation_mask);
+}
+
+/* ========== 激励场景选择（0x363.D1 选组） ==========
+ * 七组场景 A~G（A 合格对照 / B 综合违规 / C 未系带+车门 / D 停车违规 /
+ * E 熄火 / F 起步违规 / G 组合违规），与 STM32 g_scenes 及 30s 模拟曲线对齐。
+ *   s_scene_sel = 0 自动轮换：每次开始训练按 A→B→C→D→E→F→G→A 顺序切下一组（默认）
+ *               = 1 随机：下发 0xFF 让 STM32 随机挑一组（不与当前重复）
+ *               = 2..8 手动锁定 A..G：答辩定向演示某条规则 / 复现问题
+ * 选择持久化到数据目录 scene_sel.txt（第 0 字节为数字），重启后保留。 */
+#define SCENE_AUTO      0
+#define SCENE_RANDOM    1
+#define SCENE_FIXED0    2
+#define SCENE_NUM       7
+#define SCENE_RAND_TAG  0xFFU
+
+static int s_scene_sel      = -1;  /* -1=尚未从文件加载 */
+static int s_scene_auto_next = 0;  /* 自动轮换游标 0..6 */
+
+static const char *const k_scene_labels[SCENE_NUM] = {
+    "A_PASS", "B_VIOL", "C_SEATDOOR", "D_BADPARK", "E_STALL", "F_BADSTART", "G_MIXED"
+};
+static const char *const k_scene_btn_text[SCENE_NUM] = {
+    "A 合格", "B 违规", "C 安全门", "D 停车", "E 熄火", "F 起步", "G 组合"
+};
+
+static void scene_sel_path(char *buf, size_t n)
+{
+    const char *env = getenv("CARLVGL_DATA");
+    if (env && env[0]) { snprintf(buf, n, "%s/scene_sel.txt", env); return; }
+    if (access("/home/debian/CarLvgl_data", W_OK) == 0) {
+        snprintf(buf, n, "/home/debian/CarLvgl_data/scene_sel.txt");
+    } else {
+        snprintf(buf, n, "/tmp/cartrain_scene_sel.txt");
+    }
+}
+
+static void scene_sel_load(void)
+{
+    if (s_scene_sel >= 0) return;
+    s_scene_sel = SCENE_AUTO;
+    char path[256];
+    scene_sel_path(path, sizeof(path));
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    int v = -1;
+    if (fscanf(f, "%d", &v) == 1 && v >= SCENE_AUTO && v <= SCENE_FIXED0 + SCENE_NUM - 1)
+        s_scene_sel = v;
+    fclose(f);
+    printf("[carTrain] scene_sel loaded: %d\n", s_scene_sel);
+}
+
+static void scene_sel_save(void)
+{
+    char path[256];
+    scene_sel_path(path, sizeof(path));
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "%d\n", s_scene_sel);
+    fclose(f);
+}
+
+const char *carTrain_scene_label(int scene_id)
+{
+    if (scene_id >= 1 && scene_id <= SCENE_NUM) return k_scene_labels[scene_id - 1];
+    return "--";
+}
+
+int carTrain_get_scenario(void)
+{
+    return g_carTrain.scenario;
+}
+
+const char *carTrain_scene_sel_text(void)
+{
+    scene_sel_load();
+    if (s_scene_sel == SCENE_AUTO)   return "自动轮换";
+    if (s_scene_sel == SCENE_RANDOM) return "随机选组";
+    return k_scene_btn_text[s_scene_sel - SCENE_FIXED0];
+}
+
+const char *carTrain_cycle_scene_sel(void)
+{
+    scene_sel_load();
+    s_scene_sel++;
+    if (s_scene_sel > SCENE_FIXED0 + SCENE_NUM - 1) s_scene_sel = SCENE_AUTO;
+    scene_sel_save();
+    printf("[carTrain] scene_sel -> %d (%s)\n", s_scene_sel, carTrain_scene_sel_text());
+    return carTrain_scene_sel_text();
+}
+
+/* 本次训练下发给 STM32 的场景号（0x363.D1）：0..6 指定场景 / 0xFF 随机 */
+static uint8_t pick_scene_for_start(void)
+{
+    scene_sel_load();
+    if (s_scene_sel == SCENE_RANDOM) return SCENE_RAND_TAG;
+    if (s_scene_sel >= SCENE_FIXED0) return (uint8_t)(s_scene_sel - SCENE_FIXED0);
+    uint8_t idx = (uint8_t)(s_scene_auto_next % SCENE_NUM);
+    s_scene_auto_next = (idx + 1) % SCENE_NUM;
+    return idx;
 }
 
 /* ========== 工具函数 ========== */
@@ -374,9 +474,14 @@ void carTrain_slope_init(lv_ui *ui)
  * 该帧被忽略，仍兼容旧方式（等下一个场景自然开始）。 */
 static void send_start_flag(void)
 {
-    uint8_t ctrl = 0x01;
-    if (can_if_send("can0", 0x363, &ctrl, 1) == 0)
-        printf("[carTrain] CAN start flag 0x363 sent to STM32\n");
+    /* D0=0x01 复位到阶段 0；D1=场景序号（0..6 选组 / 0xFF 随机），STM32 收到即切场景并重启 */
+    uint8_t ctrl[2];
+    ctrl[0] = 0x01;
+    ctrl[1] = pick_scene_for_start();
+    if (can_if_send("can0", 0x363, ctrl, 2) == 0)
+        printf("[carTrain] CAN start flag 0x363 sent to STM32 (D1=%u -> %s)\n",
+               (unsigned)ctrl[1],
+               ctrl[1] == SCENE_RAND_TAG ? "RANDOM" : k_scene_labels[ctrl[1]]);
     else
         printf("[carTrain] CAN start flag send failed (can0 down?)\n");
 }
