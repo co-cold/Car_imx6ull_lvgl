@@ -1562,7 +1562,7 @@ static void demo_timer_cb(lv_timer_t *t)
                     lv_label_set_text(s_demo_lbl_camstate, "摄像头启动中…（首次初始化约 2 秒）");
             } else if (s_demo_cam_canvas && (s_demo_tick % 4) == 0) {
                 if (ipc_camera_get_frame_downscaled((uint8_t *)s_demo_cam_buf, 320, 240) == 0) {
-                    /* 画面叠加识别结果：绿=识别边线，黄=车身参考列 x0，红=参考行上的距离 */
+                    /* 画面叠加识别结果：绿=识别到的边线；红点=参考行上的交点（车边距由单目地面投影算） */
                     if (vok) {
                         lv_draw_line_dsc_t ld;
                         lv_draw_line_dsc_init(&ld);
@@ -1572,17 +1572,14 @@ static void demo_timer_cb(lv_timer_t *t)
                                             { (lv_coord_t)(vr.x2 / 2), (lv_coord_t)(vr.y2 / 2) }};
                         lv_canvas_draw_line(s_demo_cam_canvas, pl, 2, &ld);
 
-                        ld.width = 1;
-                        ld.color = lv_color_hex(0xFFD43B);
-                        lv_point_t p0[2] = {{ (lv_coord_t)(vr.x0 / 2), 0 },
-                                            { (lv_coord_t)(vr.x0 / 2), 239 }};
-                        lv_canvas_draw_line(s_demo_cam_canvas, p0, 2, &ld);
-
                         ld.width = 2;
                         ld.color = lv_color_hex(0xFF5252);
-                        lv_point_t pr[2] = {{ (lv_coord_t)(vr.x0 / 2), (lv_coord_t)(vr.yr / 2) },
-                                            { (lv_coord_t)(vr.xr / 2), (lv_coord_t)(vr.yr / 2) }};
-                        lv_canvas_draw_line(s_demo_cam_canvas, pr, 2, &ld);
+                        lv_point_t pr1[2] = {{ (lv_coord_t)(vr.xr / 2 - 4), (lv_coord_t)(vr.yr / 2) },
+                                             { (lv_coord_t)(vr.xr / 2 + 4), (lv_coord_t)(vr.yr / 2) }};
+                        lv_point_t pr2[2] = {{ (lv_coord_t)(vr.xr / 2), (lv_coord_t)(vr.yr / 2 - 4) },
+                                             { (lv_coord_t)(vr.xr / 2), (lv_coord_t)(vr.yr / 2 + 4) }};
+                        lv_canvas_draw_line(s_demo_cam_canvas, pr1, 2, &ld);
+                        lv_canvas_draw_line(s_demo_cam_canvas, pr2, 2, &ld);
                     }
                     lv_obj_invalidate(s_demo_cam_canvas);
                 }
@@ -1711,8 +1708,8 @@ static void demo_popup_show(void)
     s_demo_lbl_alt[2] = mk_label(pg[2], "", F_CN12, C_WARN,
                                  344, 164, 352, LV_TEXT_ALIGN_LEFT);
     mk_label(pg[2],
-             "识别：灰度→Canny→Hough 边线→参考行交点→cm\n"
-             "绿=识别边线 黄=车身参考列x0 红=车边距\n"
+             "灰度→Canny→Hough 边线→单目地面投影测距\n"
+             "绿=识别边线 红=参考行交点；距离=垂直距离\n"
              "把手机里的车道边线照片对准摄像头测试",
              F_CN12, C_DIM, 344, 198, 352, LV_TEXT_ALIGN_LEFT);
 
