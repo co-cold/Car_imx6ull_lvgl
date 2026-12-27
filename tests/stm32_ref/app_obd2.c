@@ -581,18 +581,34 @@ void App_Obd2_Task(void *argument)
 
     Obd2_SetScenario(OBD2_SCENE_PASS_IDX);
 
-    while (1)
+    /* 场景时钟按真实毫秒推进：主循环里 osDelay + 收发耗时往往 >100ms，
+     * 固定按 100ms 计数会让整套剧本被拉长到 32~34s，与板端 30s 模拟传感器
+     * 曲线越跑越不同步；这里用 HAL_GetTick 的实测间隔做 dt，剧本 30000ms
+     * 就严格对应 30s 墙钟。同时把轮询周期降到 20ms，0x363 复位响应更快。 */
     {
-        while (svc_interface.can.RecvFrame(&rx, 0) > 0) {
-            Obd2_HandleCanFrame(&rx);
+        uint32_t last_tick = HAL_GetTick();
+
+        while (1)
+        {
+            while (svc_interface.can.RecvFrame(&rx, 0) > 0) {
+                Obd2_HandleCanFrame(&rx);
+            }
+
+            /* ISO-TP 重组超时保护（1s 无后续 CF 则丢弃） */
+            if (g_rx.active && (HAL_GetTick() - g_rx.last_ms) > 1000U) isotp_rx_reset();
+
+            isotp_tx_pump();       /* 按 STmin 发连续帧 */
+
+            {
+                uint32_t now = HAL_GetTick();
+                uint32_t dt  = now - last_tick;
+                last_tick = now;
+                if (dt > 250U) dt = 250U;   /* 异常阻塞后限制单步跨度 */
+                if (dt > 0U) Obd2_SimStep(dt);
+            }
+
+            Obd2_SendBody();
+            osDelay(20);
         }
-
-        /* ISO-TP 重组超时保护（1s 无后续 CF 则丢弃） */
-        if (g_rx.active && (HAL_GetTick() - g_rx.last_ms) > 1000U) isotp_rx_reset();
-
-        isotp_tx_pump();       /* 按 STmin 发连续帧 */
-        Obd2_SimStep(100);
-        Obd2_SendBody();
-        osDelay(100);
     }
 }
