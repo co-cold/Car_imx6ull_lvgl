@@ -388,16 +388,26 @@ static void set_btn_label(lv_obj_t *btn, const char *txt)
 static void set_btn_enabled(lv_obj_t *btn, bool en, lv_color_t base)
 {
     if (!btn) return;
-    if (en) lv_obj_clear_state(btn, LV_STATE_DISABLED);
-    else    lv_obj_add_state(btn, LV_STATE_DISABLED);
+    /* 不用 LV_STATE_DISABLED：默认主题会给禁用态叠一层颜色滤镜，把按钮变成浅灰，
+       和深色界面格格不入。这里改用「不可点击 + 显式深色底/灰字」表达禁用。 */
+    if (en) lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
+    else    lv_obj_clear_flag(btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(btn, en ? base : C_DISABLED, LV_PART_MAIN);
     lv_obj_set_style_bg_color(btn, en ? lv_color_hex(0x0A8F9C) : C_DISABLED,
                               LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_t *lbl = lv_obj_get_child(btn, 0);
+    if (lbl) lv_obj_set_style_text_color(lbl, en ? C_TEXT : C_DIM, LV_PART_MAIN);
 }
 
 static lv_obj_t *mk_screen(lv_ui *ui, lv_obj_t **slot, bool *del_flag)
 {
-    if (*slot && lv_obj_is_valid(*slot)) {
+    /* *del_flag==true 表示该槽位的旧屏已被 lv_scr_load_anim(auto_del) 删除，
+       *slot 里指针已悬空（同一内存块可能已被别的新屏复用）。此时绝不能再拿
+       lv_obj_is_valid()/lv_obj_del() 去判断、删除——会误判为有效并把正在显示的屏
+       删掉，表现为「返回菜单/切页后画面不刷新、此后触摸全无响应」。直接置空重建。 */
+    if (del_flag && *del_flag) {
+        *slot = NULL;
+    } else if (*slot && lv_obj_is_valid(*slot)) {
         lv_obj_del(*slot);
     }
     /* CarTrain 页面为沉浸式布局，进入即隐藏系统状态栏；回桌面时由
@@ -411,9 +421,16 @@ static lv_obj_t *mk_screen(lv_ui *ui, lv_obj_t **slot, bool *del_flag)
     lv_obj_clear_flag(*slot, LV_OBJ_FLAG_SCROLLABLE);
     *del_flag = true;
     anim_reset();
-    /* 弹窗挂在旧屏幕上，切页后随旧屏一起销毁，这里同步清空避免悬空指针 */
+    /* 弹窗/提示条挂在旧屏幕上，切页后随旧屏一起销毁：同步清空缓存与定时器，避免悬空指针 */
     g_ui.slope_rules_popup = NULL;
     g_ui.student_popup = NULL;
+    if (g_ui.tip_timer) { lv_timer_del(g_ui.tip_timer); g_ui.tip_timer = NULL; }
+    g_ui.tip = NULL;
+    /* 页眉徽标属于具体页面，切页后旧屏销毁：先置空，避免 set_state/set_buttons
+       拿悬空标签指针写文字（进入训练页时 mk_header 会重新赋新值） */
+    g_ui.slope_top_badge = NULL;
+    g_ui.slope_phase_label = NULL;
+    memset(g_ui.slope_phase_bar, 0, sizeof(g_ui.slope_phase_bar));
     return *slot;
 }
 
@@ -523,7 +540,12 @@ void carTrain_ui_show_tip(const char *text, bool warn)
     if (!scr) return;
 
     lv_obj_t *box = lv_obj_create(scr);
-    lv_obj_set_pos(box, 140, 54);
+    /* 训练页 / 成绩页顶部就是数据卡，提示条改放底部空白处（不遮挡车速/转速等数字卡）；
+       其余页面（登录/科目/查询）顶部空间充足，仍贴顶部显示 */
+    lv_ui *tui = carTrain_get_ui();
+    bool bottom = (tui && (scr == tui->screen_carTrain_slope ||
+                           scr == tui->screen_carTrain_score));
+    lv_obj_set_pos(box, 140, bottom ? 428 : 54);
     lv_obj_set_size(box, 520, 44);
     lv_obj_set_style_bg_color(box, warn ? lv_color_hex(0x3B1A1A) : lv_color_hex(0x10312F),
                               LV_PART_MAIN);
@@ -619,7 +641,7 @@ static void login_confirm_cb(lv_event_t *e)
 {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
     if (login_len < 6) {
-        carTrain_ui_show_tip("请输入至少 6 位学员编号", true);
+        carTrain_ui_show_tip("请输入 6~7 位学员编号", true);
         return;
     }
     /* 登录校验：学员编号必须在档案库中（由管理端/小程序建档），板端不主动建档 */
@@ -1708,10 +1730,9 @@ static void demo_popup_show(void)
     s_demo_lbl_alt[2] = mk_label(pg[2], "", F_CN12, C_WARN,
                                  344, 164, 352, LV_TEXT_ALIGN_LEFT);
     mk_label(pg[2],
-             "灰度→Canny→Hough 边线→单目地面投影测距\n"
-             "绿=识别边线 红=参考行交点；距离=垂直距离\n"
-             "把手机里的车道边线照片对准摄像头测试",
-             F_CN12, C_DIM, 344, 198, 352, LV_TEXT_ALIGN_LEFT);
+             "亮脊掩码→连通域拟合→单目地面投影测距\n"
+             "绿=识别边线 红=参考行交点 距离=垂距",
+             F_CN12, C_DIM, 344, 200, 352, LV_TEXT_ALIGN_LEFT);
 
     demo_select_tab(0);
     for (int i = 0; i < 3; i++) demo_refresh_ch_btn(i);
@@ -2331,8 +2352,10 @@ void carTrain_ui_set_buttons(int mode)
 {
     if (!g_ui.slope_top_badge) return;
     g_ui.buttons_mode = mode;
-    lv_ui *ui = carTrain_get_ui();
-    if (!ui) return;
+    /* 注意：不能用 carTrain_get_ui() —— 它要等 carTrain_slope_init() 执行后才被赋值，
+       而本函数在 setup_scr_screen_carTrain_slope 末尾（init 之前）就要调用一次。
+       guider_ui 与那边是同一个 UI 对象，直接取全局即可，任何时候都有效。 */
+    lv_ui *ui = &guider_ui;
 
     /* 0=待机 1=训练中 2=暂停 3=已结束 */
     set_btn_enabled(ui->screen_carTrain_slope_btn_start, mode == 0, C_PRIMARY);

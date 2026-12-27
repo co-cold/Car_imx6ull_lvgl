@@ -369,6 +369,18 @@ void carTrain_slope_init(lv_ui *ui)
     }
 }
 
+/* 给 STM32 发训练开始标志帧 0x363(D0=0x01)：ECU 收到立即把当前场景复位到阶段 0，
+ * 板端随后的同步条件(done=0 && phase=0)立即满足；STM32 未更新固件时
+ * 该帧被忽略，仍兼容旧方式（等下一个场景自然开始）。 */
+static void send_start_flag(void)
+{
+    uint8_t ctrl = 0x01;
+    if (can_if_send("can0", 0x363, &ctrl, 1) == 0)
+        printf("[carTrain] CAN start flag 0x363 sent to STM32\n");
+    else
+        printf("[carTrain] CAN start flag send failed (can0 down?)\n");
+}
+
 void carTrain_start_training(void)
 {
     if (g_carTrain.training) return;
@@ -390,16 +402,7 @@ void carTrain_start_training(void)
         camera_ui_start(g_carTrain.cam);
     }
 
-    /* 给 STM32 发训练开始标志帧 0x363(D0=0x01)：ECU 收到立即把当前场景复位到阶段 0，
-     * 板端随后的同步条件(done=0 && phase=0)立即满足；STM32 未更新固件时
-     * 该帧被忽略，仍兼容旧方式（等下一个场景自然开始）。 */
-    {
-        uint8_t ctrl = 0x01;
-        if (can_if_send("can0", 0x363, &ctrl, 1) == 0)
-            printf("[carTrain] CAN start flag 0x363 sent to STM32\n");
-        else
-            printf("[carTrain] CAN start flag send failed (can0 down?)\n");
-    }
+    send_start_flag();
 
     printf("[carTrain] armed, waiting for new STM32 scene...\n");
     carTrain_ui_set_buttons(1);
@@ -409,29 +412,42 @@ void carTrain_start_training(void)
 
 void carTrain_pause_training(void)
 {
-    g_carTrain.paused = !g_carTrain.paused;
-    scoring_engine_pause(g_carTrain.paused);
+    if (!g_carTrain.training) return;
 
-    if (g_carTrain.timer) {
-        if (g_carTrain.paused) {
-            lv_timer_pause(g_carTrain.timer);
-        } else {
-            lv_timer_resume(g_carTrain.timer);
-        }
+    if (!g_carTrain.paused) {
+        /* —— 暂停：只冻结板端计时与评分；STM32 场景（无按键自动循环）仍会自行推进 —— */
+        g_carTrain.paused = true;
+        scoring_engine_pause(true);
+        if (g_carTrain.timer) lv_timer_pause(g_carTrain.timer);
+        if (g_carTrain.cam) camera_ui_stop(g_carTrain.cam);
+        printf("[carTrain] training paused\n");
+        carTrain_ui_set_buttons(2);
+        carTrain_ui_set_last_event("已暂停：显示与评分已冻结（点「继续」将复位场景重新计分）", false);
+        return;
     }
 
-    /* 暂停/恢复摄像头 */
-    if (g_carTrain.cam) {
-        if (g_carTrain.paused) {
-            camera_ui_stop(g_carTrain.cam);
-        } else {
-            camera_ui_start(g_carTrain.cam);
-        }
-    }
+    /* —— 继续：暂停期间 STM32 场景无法断点续播（可能已跑到后半段甚至结束），
+     *    按「复位重来」处理：重建评分引擎 + 0x363 让 STM32 场景回到阶段 0，
+     *    进入 syncing 等新场景起点再正式计分，避免“继续后直接跳成绩页/用时错乱”。 */
+    g_carTrain.paused      = false;
+    g_carTrain.syncing     = true;
+    g_carTrain.scene_done  = 0;
+    g_carTrain.countdown_s = 0;
 
-    printf("[carTrain] training %s\n", g_carTrain.paused ? "paused" : "resumed");
+    scoring_config_t cfg;
+    scoring_engine_get_default_config(&cfg);
+    storage_load_rules(&cfg);
+    scoring_engine_init(&cfg, on_score_event, on_state_change, NULL);
+    scoring_engine_pause(false);
 
-    carTrain_ui_set_buttons(g_carTrain.paused ? 2 : 1);
+    if (g_carTrain.timer) lv_timer_resume(g_carTrain.timer);
+    if (g_carTrain.cam) camera_ui_start(g_carTrain.cam);
+
+    send_start_flag();
+    printf("[carTrain] resumed (scene re-armed, scoring restarted)\n");
+    carTrain_ui_set_buttons(1);
+    carTrain_ui_set_phase(TRAIN_PREPARE);
+    carTrain_ui_set_last_event("继续训练：已复位 STM32 场景并重新同步，本次训练重新计分...", false);
 }
 
 int carTrain_is_running(void)
