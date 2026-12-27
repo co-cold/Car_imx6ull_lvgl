@@ -17,6 +17,7 @@
 #include "dev/scoring_engine.h"
 #include "dev/storage_mgr.h"
 #include "ipc/ipc_obd2.h"
+#include "dev/can_if.h"
 #include "ipc/lvgl_dbus_protocol.h"
 #include "services/service_manager.h"
 
@@ -46,6 +47,7 @@ static struct {
     bool            initialized;     /* 是否已初始化（防重复） */
     bool            auto_start;      /* 初始化后自动开始训练（score 重训） */
     volatile int    scene_done;      /* 0x362.D2 完成标志（D-Bus 线程只置位，LVGL 定时器消费） */
+    bool            syncing;         /* 已点开始，等待 STM32 新场景起点(done=0 且 phase=0)再正式计分 */
     int             csv_id;          /* 本次训练 CSV 曲线文件编号 */
     int             scenario;        /* 当前激励场景（1=A 合格, 2=B 违规） */
 } g_carTrain;
@@ -152,6 +154,33 @@ static void carTrain_timer_cb(lv_timer_t *timer)
     int ret = sensor_fusion_get_data(&data);
     if (ret != 0) return;
 
+    /* 1.1 场景同步：STM32 无按键自动循环，任何时刻点「开始训练」都可能落在场景中途
+     *     或已完成态。先等它切到新场景起点（done=0 且 phase=0）才正式计分，
+     *     保证每次训练都从场景开头完整跑到 0x362.D2=1。 */
+    if (g_carTrain.syncing) {
+        Obd2_Data_t obd;
+        memset(&obd, 0, sizeof(obd));
+        ipc_obd2_get_data(&obd);
+        g_carTrain.scene_done = 0;      /* 丢弃同步期间旧场景的 done 上升沿 */
+        if (obd.connected && !obd.scenario_done && obd.phase == 0) {
+            extern char login_buf[8];
+            const char *sid = (login_buf[0] != '\0') ? login_buf : "2026001";
+            scoring_engine_set_student(sid, "坡道定点停车与起步");
+            if (scoring_engine_start() != 0)
+                printf("[carTrain] scoring_engine_start failed (state=%d)\n",
+                       (int)scoring_engine_get_state());
+            g_carTrain.csv_id   = (int)time(NULL);
+            storage_csv_open(g_carTrain.csv_id);
+            g_carTrain.syncing  = false;
+            g_carTrain.scenario = obd.scenario;
+            printf("[carTrain] scene synced: sc=%d ph=%d -> scoring started\n",
+                   obd.scenario, obd.phase);
+            carTrain_ui_set_last_event("训练中：已同步新场景，正在采集 CAN / ISO-TP 数据...", false);
+        } else {
+            return;     /* 同步等待期间不喂评分、不计分（UI 其他数值由后续帧刷新） */
+        }
+    }
+
     /* 1.5 剧本单次跑完（0x362.D2=1）→ 自动结束训练、评分、落库 */
     if (g_carTrain.scene_done) {
         g_carTrain.scene_done = 0;
@@ -184,7 +213,7 @@ static void carTrain_timer_cb(lv_timer_t *timer)
     }
 
     /* 坡度角 */
-    set_label_text(ui->screen_carTrain_slope_label_slop, "%.0f°", data.pitch_deg);
+    set_label_text(ui->screen_carTrain_slope_label_slop, "%.0f", data.pitch_deg);
 
     /* 前保险杠距离 */
     if (data.uwb_valid) {
@@ -326,17 +355,12 @@ void carTrain_start_training(void)
 {
     if (g_carTrain.training) return;
 
-    extern char login_buf[8];
-    const char *student_id = (login_buf[0] != '\0') ? login_buf : "2026001";
-    scoring_engine_set_student(student_id, "坡道定点停车与起步");
-    scoring_engine_start();
-
+    /* 不立即计分：先进入 syncing 态，等 50ms 定时器检测到 STM32 新场景起点再 start */
     g_carTrain.training    = true;
     g_carTrain.paused      = false;
     g_carTrain.countdown_s = 0;
     g_carTrain.scene_done  = 0;
-    g_carTrain.csv_id      = (int)time(NULL);
-    storage_csv_open(g_carTrain.csv_id);
+    g_carTrain.syncing     = true;
 
     /* 启动 50ms 刷新定时器 */
     if (g_carTrain.timer) {
@@ -348,9 +372,21 @@ void carTrain_start_training(void)
         camera_ui_start(g_carTrain.cam);
     }
 
-    printf("[carTrain] training started\n");
+    /* 给 STM32 发训练开始标志帧 0x363(D0=0x01)：ECU 收到立即把当前场景复位到阶段 0，
+     * 板端随后的同步条件(done=0 && phase=0)立即满足；STM32 未更新固件时
+     * 该帧被忽略，仍兼容旧方式（等下一个场景自然开始）。 */
+    {
+        uint8_t ctrl = 0x01;
+        if (can_if_send("can0", 0x363, &ctrl, 1) == 0)
+            printf("[carTrain] CAN start flag 0x363 sent to STM32\n");
+        else
+            printf("[carTrain] CAN start flag send failed (can0 down?)\n");
+    }
+
+    printf("[carTrain] armed, waiting for new STM32 scene...\n");
     carTrain_ui_set_buttons(1);
-    carTrain_ui_set_last_event("训练中：正在采集 CAN / ISO-TP 数据...", false);
+    carTrain_ui_set_phase(TRAIN_PREPARE);
+    carTrain_ui_set_last_event("已就绪，等待 STM32 新场景开始（同步中）...", false);
 }
 
 void carTrain_pause_training(void)
@@ -388,6 +424,19 @@ int carTrain_is_running(void)
 void carTrain_end_training(void)
 {
     if (!g_carTrain.training) return;
+
+    /* 还在等场景同步（未正式计分）：直接取消，不出成绩、不落库 */
+    if (g_carTrain.syncing) {
+        g_carTrain.syncing  = false;
+        g_carTrain.training = false;
+        if (g_carTrain.timer) lv_timer_pause(g_carTrain.timer);
+        if (g_carTrain.cam) { camera_ui_deinit(g_carTrain.cam); g_carTrain.cam = NULL; }
+        carTrain_ui_set_buttons(0);
+        carTrain_ui_set_phase(TRAIN_IDLE);
+        carTrain_ui_set_last_event("已取消：尚未同步到新场景（本次未计分）", false);
+        printf("[carTrain] cancelled during scene sync\n");
+        return;
+    }
 
     g_carTrain.training = false;
     carTrain_ui_set_buttons(3);
@@ -466,8 +515,8 @@ const score_result_t *carTrain_get_result(void)
 void carTrain_mark_reinit(void)
 {
     g_carTrain.initialized = false;
-    g_carTrain.auto_start  = false;
-    printf("[carTrain] marked for reinit (manual start)\n");
+    g_carTrain.auto_start  = true;   /* 成绩页「再练一次」→ 回训练页自动 armed，等新场景开始 */
+    printf("[carTrain] marked for reinit (auto start)\n");
 }
 
 void carTrain_slope_deinit(void)

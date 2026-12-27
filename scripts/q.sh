@@ -1,10 +1,11 @@
 #!/bin/sh
-# q.sh — 板端只读成绩查询（默认指向板端本地数据目录，避免落到 /root/db）
-# NFS 在线时： CARLVGL_DATA=/mnt/CarLvgl_data ./q.sh rules
+# q.sh - score_query helper. Data dir matches the app: CARLVGL_DATA > ~/CarLvgl_data > NFS share > /root/db
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
 if [ -n "$CARLVGL_DATA" ]; then
     SHARE="$CARLVGL_DATA"
+elif [ -d "$HOME/CarLvgl_data" ] && [ -w "$HOME/CarLvgl_data" ]; then
+    SHARE="$HOME/CarLvgl_data"
 elif grep -q "192.168.7.1:" /proc/mounts && [ -d /mnt/CarLvgl_data ]; then
     SHARE=/mnt/CarLvgl_data
 else

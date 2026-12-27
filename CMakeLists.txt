@@ -129,6 +129,7 @@ set(DEV_SOURCES "${PROJECT_SOURCE_DIR}/dev/camera_hardware.c")
 # 传感器融合 + 倒车训练 + 评分引擎（运行在 lvgl_demo 主进程）
 set(FUSION_SOURCES
     "${PROJECT_SOURCE_DIR}/dev/sensor_fusion.c"
+    "${PROJECT_SOURCE_DIR}/dev/can_if.c"
     "${PROJECT_SOURCE_DIR}/dev/reverse_training.c"
     "${PROJECT_SOURCE_DIR}/dev/scoring_engine.c"
     "${PROJECT_SOURCE_DIR}/dev/storage_mgr.c"
@@ -203,6 +204,7 @@ target_link_libraries(lvgl_demo
 add_executable(obd2_service
     services/obd2_service.c
     dev/obd2_drv.c
+    dev/can_if.c
 )
 
 target_link_libraries(obd2_service PRIVATE

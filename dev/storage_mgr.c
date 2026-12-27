@@ -9,6 +9,7 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 #ifdef STORAGE_USE_SQLITE3
 #include <sqlite3.h>
@@ -18,11 +19,35 @@ static char g_jsonl[256] = "/root/db/sessions.jsonl";
 #endif
 
 static char   g_db_path[256];
-/* CSV 曲线目录：板端默认 /root/data；PC/虚拟机联调可用 CSV_DIR 覆盖 */
+
+/* 默认数据目录：CARLVGL_DATA > /home/debian/CarLvgl_data(板端) > /root/db */
+const char *storage_get_data_dir(void)
+{
+    static char dir[192];
+    if (dir[0]) return dir;
+    const char *e = getenv("CARLVGL_DATA");
+    if (e && *e) {
+        mkdir(e, 0777);
+        snprintf(dir, sizeof(dir), "%s", e);
+        return dir;
+    }
+    const char *cands[] = { "/home/debian/CarLvgl_data", "/root/db" };
+    for (unsigned i = 0; i < sizeof(cands) / sizeof(cands[0]); i++) {
+        mkdir(cands[i], 0777);
+        if (access(cands[i], W_OK) == 0) {
+            snprintf(dir, sizeof(dir), "%s", cands[i]);
+            return dir;
+        }
+    }
+    snprintf(dir, sizeof(dir), "%s", STORAGE_CSV_DIR);
+    return dir;
+}
+
+/* CSV 曲线目录：可用 CSV_DIR 覆盖，默认跟随默认数据目录 */
 const char *storage_get_csv_dir(void)
 {
     const char *p = getenv("CSV_DIR");
-    return (p && *p) ? p : STORAGE_CSV_DIR;
+    return (p && *p) ? p : storage_get_data_dir();
 }
 
 static FILE  *g_csv_fp = NULL;
@@ -103,7 +128,11 @@ int storage_init(const char *db_path)
 {
     /* 环境变量 TRAINING_DB 可让板端与局域网服务指向同一份库（等效验证环境） */
     const char *env_db = getenv("TRAINING_DB");
-    const char *use = db_path ? db_path : (env_db ? env_db : STORAGE_DB_PATH);
+    static char default_db[256];
+    if (!db_path && !(env_db && *env_db)) {
+        snprintf(default_db, sizeof(default_db), "%s/training.db", storage_get_data_dir());
+    }
+    const char *use = db_path ? db_path : ((env_db && *env_db) ? env_db : default_db);
     ensure_dir(use);
     mkdir(storage_get_csv_dir(), 0755);
     snprintf(g_db_path, sizeof(g_db_path), "%s", use);
@@ -587,7 +616,12 @@ int storage_load_rules(scoring_config_t *cfg)
 {
     if (!cfg) return -1;
     const char *rp = getenv("RULES_JSON");
-    FILE *f = fopen(rp ? rp : STORAGE_RULES_PATH, "r");
+    static char default_rules[256];
+    if (!(rp && *rp)) {
+        snprintf(default_rules, sizeof(default_rules), "%s/rules.json", storage_get_data_dir());
+        rp = default_rules;
+    }
+    FILE *f = fopen(rp, "r");
     if (!f) return -1;   /* 无规则文件 = 用默认配置 */
     char buf[2048];
     size_t n = fread(buf, 1, sizeof(buf) - 1, f);

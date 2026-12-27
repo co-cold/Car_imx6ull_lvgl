@@ -19,6 +19,8 @@
 #include "ipc/ipc_base.h"
 #include "ipc/lvgl_dbus_protocol.h"
 #include "services/service_manager.h"
+#include "dev/can_if.h"
+#include <stdlib.h>
 
 #define CUSTOM_MEM_TRACE_ENABLE 1
 #include "ui/custom/custom_mem_trace.h"
@@ -65,6 +67,16 @@ static void term_handler(int sig)
 
 int main(int argc, char *argv[])
 {
+    /* 0. 程序自举（开机只需启动本程序，无需任何外部脚本）：
+     *    a) 会话 D-Bus 不存在则自行拉起；b) can0 未 UP 则按 500k 拉起 */
+    if (access("/tmp/lvgl-dbus-session", F_OK) != 0) {
+        if (system("dbus-daemon --session --address=unix:path=/tmp/lvgl-dbus-session "
+                   "--fork >/dev/null 2>&1") != 0)
+            fprintf(stderr, "[main] dbus-daemon launch failed\n");
+        usleep(300000);
+    }
+    can_if_ensure_up("can0", 500000);
+
     lvgl_init();
 
     mem_trace_init();

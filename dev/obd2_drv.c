@@ -23,6 +23,7 @@
 #include <stdbool.h>
 
 #include "obd2_drv.h"
+#include "can_if.h"
 
 /* ========== CAN 总线配置 ========== */
 #define CAN_IFNAME           "can0"
@@ -477,6 +478,9 @@ int obd2_drv_init(obd2_drv_t *drv)
     drv->sockfd = -1;
     pthread_mutex_init(&drv->data_mutex, NULL);
     pthread_mutex_init(&drv->pending_mutex, NULL);
+
+    /* 接口若处于 DOWN（上电默认）自动配置 500k 并拉起，不依赖外部脚本 */
+    can_if_ensure_up(CAN_IFNAME, 500000);
 
     if (socketcan_init(drv) != 0) {
         drv->state = OBD2_STATE_ERROR;

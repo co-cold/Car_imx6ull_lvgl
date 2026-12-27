@@ -19,6 +19,10 @@
 #define STORAGE_CSV_DIR   "/root/data"
 #define STORAGE_RULES_PATH "/root/db/rules.json"
 
+/* 默认数据目录：CARLVGL_DATA 环境变量 > /home/debian/CarLvgl_data > /root/db。
+ * NFS 仅开发期传文件用，不再作为运行依赖。 */
+const char *storage_get_data_dir(void);
+
 typedef struct {
     int    id;
     char   student_id[16];
