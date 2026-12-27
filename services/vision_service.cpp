@@ -11,12 +11,16 @@
  *
  * 处理流程（每步都可单独写进论文）：
  *   步骤 1  图像预处理：RGB565(640x480) 帧 → 2x2 块平均直出 320x240 灰度（BT.601 整数近似）
- *   步骤 2  边缘提取：3x3 高斯平滑 + Canny(50/150)
- *   步骤 3  ROI 裁剪：只保留 roi_y0 以下（去掉天空/远景/地平线附近不稳定区）
- *   步骤 4  直线提取：概率霍夫变换 HoughLinesP(阈值24, 最短30, 间隔15)
- *   步骤 5  几何筛选：线段长度 ≥ min_len，且与水平夹角 ≥ min_ang（滤掉阴影/横纹/水渍）
- *   步骤 6  边线评分与聚类：score = 长度 × 倾斜权重；取最优线，并把参考行交点相近
- *           的候选线按评分加权平均 → 抑制双边缘/噪声抖动
+ *   步骤 2  亮脊掩码：320x240 灰度 → 5x5 高斯 → 与大核局部均值作差（俯视 81x81，侧视 41x41；
+ *           每一步均值用图像全局均值做常数边界填充，避免宽标线贴边时被边界效应吞掉）
+ *           → 差值 > 18 判为比周围亮的标线像素 → ROI 清零 → 3x3 闭运算
+ *   步骤 3  连通域 + 主轴拟合：connectedComponentsWithStats → 每块像素 fitLine 得主方向/长度/带宽/倾角
+ *           俯视模式存在横向停车线/虚线形成 T 形交叉：先做 0..180° 投影直方图方向搜索（1px 滑窗、
+ *           带半宽 22 半像素）找到最长直带 → ±2° 精化 → 带内像素二次/三次重拟合剔除支线像素
+ *   步骤 4  俯视定心：边线左侧可能被车轮/车身遮挡（压线场景），而右侧（路面侧）边界完整，
+ *           故以 右边界位置 − 线宽/2 作为边线中心（线宽默认 15cm，--linew 可配）
+ *   步骤 5  几何筛选：长度 ≥ min_len、带宽 ≥ min_w、与水平夹角 ≥ min_ang；评分 = 长度 × 倾斜权重 × 填充率
+ *   步骤 6  回退路径：若亮脊掩码无有效连通域，则 Canny + 概率霍夫 + 标线亮度脊加权（侧视/旧数据对照）
  *   步骤 7  单目地面投影测距（核心）：
  *           【俯视 pitch≥88°】地面平面与像平面平行，直接线性换算：
  *              X = (u-cx)/fx · H    （垂直于车身方向的横向坐标，向右/车外侧为正）
@@ -36,14 +40,15 @@
  *   步骤 8  输出：共享内存 /lvgl_vision_result + 调试叠加图（图测模式）
  *
  * 运行模式：
- *   ./vision_service --image photo.jpg [--out out.png]   单张图片测试（打印结果+叠加图）
+ *   ./vision_service --image photo.jpg [--out out.png] [--raw565 raw.bin] [--report r.txt]
+ *                                                      单张图片测试（打印结果+叠加图+可选导出）
  *   ./vision_service                                       常驻服务：读 /lvgl_camera_frame，
  *                                                          结果写 /lvgl_vision_result
  * 可调参数：
  *   检测：--k --x0 --yref --roiy0 --minang --minlen --minw
- *   测距：--fx --fy --cx --cy --h(米) --pitch(度) --off(米)
+ *   测距：--fx --fy --cx --cy --h(米) --pitch(度) --off(米) --linew(米，默认0.15)
  *   环境变量：VISION_K/VISION_X0/VISION_YREF/VISION_ROIY0/VISION_FX/VISION_FY/
- *             VISION_H/VISION_PITCH/VISION_OFF
+ *             VISION_H/VISION_PITCH/VISION_OFF/VISION_LINEW
  */
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
@@ -106,6 +111,7 @@ struct VisionParams {
     float cam_h     = 1.10f;    /* 安装高度 H：镜头相对地面，单位 m（右后视镜离地约 1.1m） */
     float pitch_deg = 90.0f;    /* 俯仰角 θ：90°=镜头垂直向下（俯视）；<88° 为前倾侧视 */
     float cam_off   = 0.0f;     /* 车身右侧参考面相对镜头正下方的横移：参考面在右为正、在左为负 */
+    float line_w    = 0.15f;    /* 标线宽度 m（俯视定心：中心 = 右边界 - line_w/2；公路标线标准 15cm） */
 };
 
 struct VisionDet {
@@ -240,30 +246,46 @@ static float seg_ridge(const cv::Mat &g, const cv::Vec4i &l, int ry0)
 }
 
 /*
- * 标线连通域检测（白/黄亮脊掩码 + 连通域 PCA 拟合）——优先路径：
- *   1) 灰度 320x240 → 5x5 高斯 → 与 41x41 局部均值作差（消除光照不均/阴影影响）
- *   2) 差值 > 18 判为"比周围亮"的候选像素（白/黄标线）；ROI 以上清零
- *   3) 3x3 闭运算连接断点 → 连通域统计（面积、外接框）
- *   4) 对每个面积足够大的连通域：像素坐标 PCA(cv::fitLine) → 主方向/长度 L/带宽 W/倾角
- *   5) 过滤：带宽 W ≥ min_w（半分辨率 px，默认 10，排除细高光/轮辐边缘）、长度 L ≥ min_len、倾角 ≥ min_ang
- *   6) 评分 = L × 倾斜权重 × 填充率；取最高分的连通域作为边线（端点即其主轴两端点）
+ * 标线连通域检测（白/黄亮脊掩码 + 连通域主轴拟合）——优先路径：
+ *   1) 灰度 320x240 → 5x5 高斯 → 与大核局部均值作差（俯视 81x81 / 侧视 41x41，常数边界填充）
+ *      → 差值 > 18 判为"比周围亮"的候选像素（白/黄标线）；ROI 以上清零
+ *   2) 3x3 闭运算连接断点 → 连通域统计（面积、外接框）
+ *   3) 俯视模式（pitch>=88°）存在横向停车线/虚线 T 形相接：
+ *        投影直方图方向搜索（0..180°，带半宽 22 半像素）→ ±2° 精化 → 带内像素迭代重拟合，
+ *        剔除横向支线像素，得到边线的真实方向与长度/带宽；
+ *        再用 右边界(路面侧) − 线宽/2 定心，消除车轮压线时左侧被遮挡造成的中心偏置。
+ *      前倾侧视模式沿用一次 fitLine 主成分拟合。
+ *   4) 过滤：带宽 W ≥ min_w、长度 L ≥ min_len、倾角 ≥ min_ang
+ *   5) 评分 = L × 倾斜权重 × 填充率；取最高分连通域作为边线
  * 与 Hough 方案相比：不依赖梯度强弱，轮毂/车体/阴影等"亮-暗阶跃"不再抢分；掩码自带带宽约束。
  */
 static bool detect_mark_comp(const cv::Mat &gray_small, const VisionParams &p, VisionDet *out)
 {
     const int sw = gray_small.cols;
+    const int sh = gray_small.rows;
     const double k = (double)p.width / sw;
+    const bool nadir = (p.pitch_deg >= 88.0);
 
-    cv::Mat blur, mean, diff, mask;
+    cv::Mat blur, diff, mask;
     cv::GaussianBlur(gray_small, blur, cv::Size(5, 5), 0);
-    cv::blur(blur, mean, cv::Size(41, 41));
-    cv::subtract(blur, mean, diff);                 /* 有符号饱和相减：亮处为正 */
+
+    /* 局部均值：大核 + 常数边界填充（边界外取全图均值，避免宽标线贴边时被镜像复制抬均值） */
+    {
+        const int ksz = nadir ? 81 : 41;
+        const int pad = ksz / 2;
+        const double gmean = cv::mean(blur)[0];
+        cv::Mat padded, mean_p;
+        cv::copyMakeBorder(blur, padded, pad, pad, pad, pad, cv::BORDER_CONSTANT, cv::Scalar(gmean));
+        cv::blur(padded, mean_p, cv::Size(ksz, ksz));
+        cv::Mat mean = mean_p(cv::Rect(pad, pad, sw, sh));
+        cv::subtract(blur, mean, diff);             /* 有符号饱和相减：亮处为正 */
+    }
     cv::threshold(diff, mask, 18, 255, cv::THRESH_BINARY);
 
     int ry0 = p.roi_y0 / 2;
     if (ry0 < 0) ry0 = 0;
     if (ry0 > mask.rows - 16) ry0 = mask.rows - 16;
-    mask.rowRange(0, ry0).setTo(0);
+    if (ry0 > 0) mask.rowRange(0, ry0).setTo(0);
 
     cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, cv::Mat::ones(3, 3, CV_8U));
 
@@ -271,9 +293,11 @@ static bool detect_mark_comp(const cv::Mat &gray_small, const VisionParams &p, V
     int n = cv::connectedComponentsWithStats(mask, labels, stats, cents, 8, CV_32S);
 
     double best_score = -1.0;
-    cv::Vec4f best_line(0, 0, 0, 0);
-    double best_len = 0, best_w = 0, best_ang = 0, best_fill = 0;
+    double bvx = 0, bvy = 1, bx0 = 0, by0 = 0, blen = 0;
 
+    /* 俯视：投影直方图方向搜索用缓冲 */
+    const double HALF_WIN = 22.0;                   /* 半窗宽（半分辨率 px，约 8.7cm） */
+    std::vector<int> hist;
     for (int i = 1; i < n; i++) {
         int area = stats.at<int>(i, cv::CC_STAT_AREA);
         if (area < 120) continue;
@@ -290,49 +314,160 @@ static bool detect_mark_comp(const cv::Mat &gray_small, const VisionParams &p, V
         }
         if ((int)pts.size() < 60) continue;
 
-        cv::Vec4f ln;
-        cv::fitLine(pts, ln, cv::DIST_L2, 0, 0.01, 0.01);
-        double vx = ln[0], vy = ln[1], x0 = ln[2], y0 = ln[3];
-        double pmin = 1e9, pmax = -1e9, qmin = 1e9, qmax = -1e9;
-        for (size_t j = 0; j < pts.size(); j++) {
-            double dx = pts[j].x - x0, dy = pts[j].y - y0;
-            double pr = dx * vx + dy * vy;
-            double qr = -dx * vy + dy * vx;
-            if (pr < pmin) pmin = pr;
-            if (pr > pmax) pmax = pr;
-            if (qr < qmin) qmin = qr;
-            if (qr > qmax) qmax = qr;
+        double vx = 0, vy = 0, x0 = 0, y0 = 0;
+        double L = 0, W = 0, fill = 0, area_in = 0;
+
+        if (nadir && area >= 1200) {
+            /* —— 方向搜索：投影到法线方向做直方图，1px 滑窗点数最大者为最长直带 —— */
+            auto eval_angle = [&](double a_deg, double *q0) -> int {
+                double r = a_deg * CV_PI / 180.0;
+                double nx = -std::sin(r), ny = std::cos(r);
+                double qmin = 1e9, qmax = -1e9;
+                for (size_t j = 0; j < pts.size(); j++) {
+                    double q = pts[j].x * nx + pts[j].y * ny;
+                    if (q < qmin) qmin = q;
+                    if (q > qmax) qmax = q;
+                }
+                int b0 = (int)std::floor(qmin) - 1;
+                int nb = (int)std::ceil(qmax) - b0 + 2;
+                if (nb < 4) nb = 4;
+                hist.assign((size_t)nb, 0);
+                for (size_t j = 0; j < pts.size(); j++) {
+                    double q = pts[j].x * nx + pts[j].y * ny;
+                    int bi = (int)std::lround(q) - b0;
+                    if (bi >= 0 && bi < nb) hist[(size_t)bi]++;
+                }
+                int cw = (int)std::lround(2.0 * HALF_WIN);
+                int acc = 0, best = -1, bk = 0;
+                for (int t = 0; t < nb; t++) {
+                    acc += hist[(size_t)t];
+                    if (t >= cw) acc -= hist[(size_t)(t - cw)];
+                    if (t >= cw - 1 && acc > best) { best = acc; bk = t - cw + 1; }
+                }
+                if (q0) *q0 = (double)b0 + (double)bk + cw * 0.5;
+                return best;
+            };
+            double best_cnt = -1, best_a = 90.0, best_q0 = 0;
+            /* 俯视安装下边线在画面里近似竖直（允许车身偏航约 ±20°），粗搜 70..110° 步进 4°，再 ±4° 精化 */
+            for (double a = 70.0; a <= 110.0; a += 4.0) {
+                double q0 = 0;
+                int c = eval_angle(a, &q0);
+                if (c > best_cnt) { best_cnt = c; best_a = a; best_q0 = q0; }
+            }
+            double a0 = best_a;
+            for (double a = a0 - 4.0; a <= a0 + 4.0001; a += 0.5) {
+                double q0 = 0;
+                int c = eval_angle(a, &q0);
+                if (c > best_cnt) { best_cnt = c; best_a = a; best_q0 = q0; }
+            }
+            /* —— 带内重拟合（迭代 3 次）：剔除 T 形横向支线像素 —— */
+            std::vector<cv::Point2f> inl;
+            cv::Vec4f ln(0, 0, 0, 0);
+            bool ok = false;
+            for (int it = 0; it < 3; it++) {
+                double r = best_a * CV_PI / 180.0;
+                double nx = -std::sin(r), ny = std::cos(r);
+                inl.clear();
+                for (size_t j = 0; j < pts.size(); j++) {
+                    double q = pts[j].x * nx + pts[j].y * ny;
+                    if (std::fabs(q - best_q0) <= HALF_WIN + 0.5) inl.push_back(pts[j]);
+                }
+                if (inl.size() < 60) { ok = false; break; }
+                cv::fitLine(inl, ln, cv::DIST_L2, 0, 0.01, 0.01);
+                double nvx = ln[0], nvy = ln[1], npx = ln[2], npy = ln[3];
+                /* 保持法向与上一轮同向（fitLine 方向符号任意，否则 q 轴翻转导致带选出空集） */
+                if ((-nvy) * nx + nvx * ny < 0.0) { nvx = -nvx; nvy = -nvy; }
+                double snx = -nvy, sny = nvx;
+                double qm = 0;
+                for (size_t j = 0; j < inl.size(); j++)
+                    qm += (inl[j].x - npx) * snx + (inl[j].y - npy) * sny;
+                qm /= (double)inl.size();
+                best_q0 = (npx * snx + npy * sny) + qm;
+                double na = std::atan2(nvy, nvx) * 180.0 / CV_PI;
+                if (na < 0) na += 180.0;
+                if (na >= 180.0) na -= 180.0;
+                best_a = na;
+                ok = true;
+            }
+            if (!ok || inl.size() < 60) continue;
+
+            vx = ln[0]; vy = ln[1]; x0 = ln[2]; y0 = ln[3];
+            /* 法向量统一指向 +x（路面/车外侧），用于取右边界 */
+            double snx = -vy, sny = vx;
+            if (snx < 0) { snx = -snx; sny = -sny; }
+
+            double pmin = 1e9, pmax = -1e9, qsum = 0;
+            std::vector<double> qv;
+            qv.reserve(inl.size());
+            for (size_t j = 0; j < inl.size(); j++) {
+                double dx = inl[j].x - x0, dy = inl[j].y - y0;
+                double pr = dx * vx + dy * vy;
+                double qr = dx * snx + dy * sny;
+                if (pr < pmin) pmin = pr;
+                if (pr > pmax) pmax = pr;
+                qsum += qr;
+                qv.push_back(qr);
+            }
+            std::sort(qv.begin(), qv.end());
+            double q02 = qv[(size_t)((qv.size() - 1) * 0.025)];
+            double qR  = qv[(size_t)((qv.size() - 1) * 0.975)];
+            double qm  = qsum / (double)inl.size();
+            W = qR - q02;
+            L = pmax - pmin;
+            /* 俯视定心：中心 = 右边界 − 线宽/2（半分辨率 px） */
+            double halfw_half = 0.25 * (double)p.line_w * (double)p.fx / (double)p.cam_h;
+            double qc = qR - halfw_half;
+            x0 += (qc - qm) * snx;
+            y0 += (qc - qm) * sny;
+            area_in = (double)inl.size();
+            fill = area_in / std::max(L * W, 1.0);
+            if (fill > 1.0) fill = 1.0;
+        } else {
+            cv::Vec4f ln;
+            cv::fitLine(pts, ln, cv::DIST_L2, 0, 0.01, 0.01);
+            vx = ln[0]; vy = ln[1]; x0 = ln[2]; y0 = ln[3];
+            double pmin = 1e9, pmax = -1e9, qmin = 1e9, qmax = -1e9;
+            for (size_t j = 0; j < pts.size(); j++) {
+                double dx = pts[j].x - x0, dy = pts[j].y - y0;
+                double pr = dx * vx + dy * vy;
+                double qr = -dx * vy + dy * vx;
+                if (pr < pmin) pmin = pr;
+                if (pr > pmax) pmax = pr;
+                if (qr < qmin) qmin = qr;
+                if (qr > qmax) qmax = qr;
+            }
+            L = pmax - pmin;
+            W = qmax - qmin;
+            fill = (double)area / std::max(L * W, 1.0);
+            if (fill > 1.0) fill = 1.0;
         }
-        double L = pmax - pmin, W = qmax - qmin;
+
         double ang = std::atan2(std::fabs(vy), std::fabs(vx)) * 180.0 / CV_PI;
         if (ang > 90.0) ang = 180.0 - ang;
         if (W < (double)p.min_w || L < (double)p.min_len || ang < (double)p.min_ang) continue;
 
-        double fill = (double)area / std::max(L * W, 1.0);
-        if (fill > 1.0) fill = 1.0;
         double score = L * (0.5 + std::sin(ang * CV_PI / 180.0)) * (0.4 + 0.6 * fill);
         if (score > best_score) {
             best_score = score;
-            best_line = cv::Vec4f((float)vx, (float)vy, (float)x0, (float)y0);
-            best_len = L; best_w = W; best_ang = ang; best_fill = fill;
+            bvx = vx; bvy = vy; bx0 = x0; by0 = y0; blen = L;
         }
     }
     if (best_score < 0) return false;
 
-    double vx = best_line[0], vy = best_line[1], x0 = best_line[2], y0 = best_line[3];
-    double half = best_len * 0.5;
     /* 主方向统一朝下（图像 y 增大方向），端点顺序无关紧要 */
-    if (vy < 0) { vx = -vx; vy = -vy; }
-    double ax = x0 - vx * half, ay = y0 - vy * half;
-    double bx = x0 + vx * half, by = y0 + vy * half;
+    if (bvy < 0) { bvx = -bvx; bvy = -bvy; }
+    double half = blen * 0.5;
+    double ax = bx0 - bvx * half, ay = by0 - bvy * half;
+    double bx = bx0 + bvx * half, by = by0 + bvy * half;
 
     out->x1 = (int)std::lround(ax * k); out->y1 = (int)std::lround(ay * k);
     out->x2 = (int)std::lround(bx * k); out->y2 = (int)std::lround(by * k);
     out->yr = p.y_ref;
-    /* 参考行交点：用全分辨率端点（x1,y1)-(x2,y2) 与全分辨率 y_ref 求交，
+    /* 参考行交点：用全分辨率端点（x1,y1)-(x2,y2）与全分辨率 y_ref 求交，
      * 不能把半分辨率端点坐标直接和全分辨率 y_ref 混用（否则叠加图/UI 十字标会偏） */
     {
         const double fx1 = out->x1, fy1 = out->y1, fx2 = out->x2, fy2 = out->y2;
+
         if (std::fabs(fy2 - fy1) > 1e-3) {
             double xr = fx1 + ((double)p.y_ref - fy1) * (fx2 - fx1) / (fy2 - fy1);
             if (xr < 0) xr = 0;
@@ -343,7 +478,7 @@ static bool detect_mark_comp(const cv::Mat &gray_small, const VisionParams &p, V
         }
     }
     out->score = (float)best_score;
-    (void)best_w; (void)best_ang; (void)best_fill;
+    (void)sh;
     return true;
 }
 
@@ -537,7 +672,8 @@ static void vision_draw(cv::Mat &img, const VisionDet &det, const VisionParams &
 
 /* ------------------------------ 图片测试模式 ------------------------------ */
 
-static int run_image(const char *in_path, const char *out_path, const VisionParams &p)
+static int run_image(const char *in_path, const char *out_path,
+                     const char *raw_path, const char *rep_path, const VisionParams &p)
 {
     cv::Mat img = cv::imread(in_path, cv::IMREAD_COLOR);
     if (img.empty()) {
@@ -555,14 +691,59 @@ static int run_image(const char *in_path, const char *out_path, const VisionPara
     else
         printf("[vision] image %dx%d valid=0 (line or ground projection failed, gpts=%d) proc=%dms\n",
                img.cols, img.rows, det.ground_n, proc);
+
+    /* 工作分辨率图（后续叠加/导出均基于它） */
+    cv::Mat work;
+    if (img.cols != p.width || img.rows != p.height)
+        cv::resize(img, work, cv::Size(p.width, p.height), 0, 0, cv::INTER_AREA);
+    else
+        work = img;
+
     if (out_path) {
-        cv::Mat out;
-        if (img.cols != p.width || img.rows != p.height)
-            cv::resize(img, out, cv::Size(p.width, p.height), 0, 0, cv::INTER_AREA);
-        else out = img;
+        cv::Mat out = work.clone();
         vision_draw(out, det, p);
         if (cv::imwrite(out_path, out)) printf("[vision] overlay saved: %s\n", out_path);
         else fprintf(stderr, "[vision] imwrite failed: %s\n", out_path);
+    }
+
+    /* 320x240 RGB565 原图（供板端弹窗“板载图片测试”直接画到 LVGL canvas，叠加线由 UI 画） */
+    if (raw_path) {
+        cv::Mat small;
+        cv::resize(work, small, cv::Size(p.width / 2, p.height / 2), 0, 0, cv::INTER_AREA);
+        std::vector<uint16_t> buf((size_t)small.cols * (size_t)small.rows);
+        for (int y = 0; y < small.rows; y++) {
+            const cv::Vec3b *row = small.ptr<cv::Vec3b>(y);
+            uint16_t *o = &buf[(size_t)y * (size_t)small.cols];
+            for (int x = 0; x < small.cols; x++) {
+                uint16_t r = (uint16_t)(row[x][2] >> 3);
+                uint16_t g = (uint16_t)(row[x][1] >> 2);
+                uint16_t b = (uint16_t)(row[x][0] >> 3);
+                o[x] = (uint16_t)((r << 11) | (g << 5) | b);
+            }
+        }
+        FILE *fr = fopen(raw_path, "wb");
+        if (fr) {
+            fwrite(buf.data(), 2, buf.size(), fr);
+            fclose(fr);
+        } else {
+            fprintf(stderr, "[vision] raw565 open failed: %s\n", raw_path);
+        }
+    }
+
+    /* 结果 key=value 文件（供 UI 解析显示） */
+    if (rep_path) {
+        FILE *fp = fopen(rep_path, "w");
+        if (fp) {
+            fprintf(fp, "valid=%d\n", det.valid ? 1 : 0);
+            fprintf(fp, "margin_cm=%.2f\n", (double)det.margin_cm);
+            fprintf(fp, "dist_cm=%.2f\n", (double)det.ground_dist_cm);
+            fprintf(fp, "x1=%d\ny1=%d\nx2=%d\ny2=%d\nxr=%d\nyr=%d\n",
+                    det.x1, det.y1, det.x2, det.y2, det.xr, det.yr);
+            fprintf(fp, "score=%.1f\nproc_ms=%d\n", (double)det.score, proc);
+            fclose(fp);
+        } else {
+            fprintf(stderr, "[vision] report open failed: %s\n", rep_path);
+        }
     }
     return det.valid ? 0 : 1;
 }
@@ -697,13 +878,16 @@ static int run_service(const VisionParams &p)
 
 int main(int argc, char **argv)
 {
-    const char *image = NULL, *out = NULL;
+    const char *image = NULL, *out = NULL, *raw565 = NULL, *report = NULL;
     VisionParams p;
     bool x0_set = false, yref_set = false, roiy0_set = false, minw_set = false;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--image") && i + 1 < argc)       image = argv[++i];
         else if (!strcmp(argv[i], "--out") && i + 1 < argc)    out = argv[++i];
+        else if (!strcmp(argv[i], "--raw565") && i + 1 < argc) raw565 = argv[++i];
+        else if (!strcmp(argv[i], "--report") && i + 1 < argc) report = argv[++i];
+        else if (!strcmp(argv[i], "--linew") && i + 1 < argc)  p.line_w = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--k") && i + 1 < argc)      p.cm_per_px = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--x0") && i + 1 < argc)     { p.x0 = atoi(argv[++i]); x0_set = true; }
         else if (!strcmp(argv[i], "--yref") && i + 1 < argc)   { p.y_ref = atoi(argv[++i]); yref_set = true; }
@@ -730,6 +914,7 @@ int main(int argc, char **argv)
     if (getenv("VISION_H"))     p.cam_h     = (float)atof(getenv("VISION_H"));
     if (getenv("VISION_PITCH")) p.pitch_deg = (float)atof(getenv("VISION_PITCH"));
     if (getenv("VISION_OFF"))   p.cam_off   = (float)atof(getenv("VISION_OFF"));
+    if (getenv("VISION_LINEW")) p.line_w   = (float)atof(getenv("VISION_LINEW"));
 
     /* 前倾侧视模式（pitch<88°）沿用旧默认 ROI/参考行/参考列，保证旧数据回归结果不变 */
     if (p.pitch_deg < 88.0) {
@@ -739,6 +924,6 @@ int main(int argc, char **argv)
         if (!minw_set)  p.min_w  = 16;
     }
 
-    if (image) return run_image(image, out, p);
+    if (image) return run_image(image, out, raw565, report, p);
     return run_service(p);
 }

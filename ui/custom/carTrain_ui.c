@@ -28,6 +28,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <strings.h>
+#include <unistd.h>
+#include <dirent.h>
 
 /* ================= 配色（驾校培训系统 · 深色车机 + 教练青） ================= */
 #define C_BG        lv_color_hex(0x0B1220)
@@ -1375,6 +1378,22 @@ static bool s_demo_cam_owned = false;   /* 摄像头预览是否由演示弹窗�
 /* 弹窗 CAM 页预览缓冲：320x240 RGB565（从 640x480 采集帧下采样） */
 static lv_color_t s_demo_cam_buf[320 * 240];
 
+/* —— 板载图片测试（绕过摄像头：选板载原图 → vision_service --image 现场识别） —— */
+#define DEMO_IMG_MAX 24
+#define DEMO_IMG_DIR1 "/home/debian/CarLvgl/cam_images"
+#define DEMO_IMG_DIR2 "/mnt/LVGL/CarLvgl/cam_vertical/images"
+static lv_obj_t *s_demo_btn_imgsrc = NULL;
+static lv_obj_t *s_demo_lbl_imgname = NULL;
+static bool s_demo_img_mode = false;
+static int  s_demo_img_idx = 0;
+static int  s_demo_img_count = 0;
+static char s_demo_img_files[DEMO_IMG_MAX][128];
+static bool s_demo_img_res_valid = false;
+static float s_demo_img_margin = 0.0f;
+static int  s_demo_img_x1 = 0, s_demo_img_y1 = 0, s_demo_img_x2 = 0, s_demo_img_y2 = 0;
+static int  s_demo_img_xr = 320, s_demo_img_yr = 240, s_demo_img_proc = 0;
+static char s_demo_img_shown[160] = "";   /* 当前 canvas 上显示的是哪张图 */
+
 /* 刷新某通道切换按钮的外观：模拟=绿色高亮，实时=深色 */
 static void demo_refresh_ch_btn(int ch)
 {
@@ -1424,8 +1443,9 @@ static void demo_select_tab(int idx)
         }
     }
 
-    /* 进入 CAM 页签：未开始训练时也能照亮摄像头（camera_service 进入本页时已拉起） */
-    if (idx == 2 && !s_demo_cam_owned) {
+    /* 进入 CAM 页签：未开始训练时也能照亮摄像头（camera_service 进入本页时已拉起）；
+     * 板载图片模式下不点亮摄像头（绕过 camera 直接对图片文件识别） */
+    if (idx == 2 && !s_demo_cam_owned && !s_demo_img_mode) {
         s_demo_cam_owned = true;
         carTrain_camera_preview_start();
     }
@@ -1462,6 +1482,10 @@ static void demo_mask_delete_cb(lv_event_t *e)
     s_demo_lbl_right = s_demo_lbl_phase = s_demo_lbl_camstate = NULL;
     s_demo_lbl_vision = NULL;
     s_demo_bar_uwb = s_demo_bar_pitch = NULL;
+    s_demo_btn_imgsrc = NULL;
+    s_demo_lbl_imgname = NULL;
+    s_demo_img_mode = false;
+    s_demo_img_shown[0] = 0;
 }
 
 /* LVGL v8 自带 sprintf 默认不开浮点格式化(LV_SPRINTF_USE_FLOAT=0)，
@@ -1475,6 +1499,232 @@ static void demo_setf(lv_obj_t *lbl, const char *fmt, ...)
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
     lv_label_set_text(lbl, buf);
+}
+
+/* ================= 演示弹窗 CAM 页：板载图片测试（绕过摄像头） ================= */
+
+static void demo_cam_overlay(int x1, int y1, int x2, int y2, int xr, int yr)
+{
+    if (!s_demo_cam_canvas) return;
+    lv_draw_line_dsc_t ld;
+    lv_draw_line_dsc_init(&ld);
+    ld.width = 2;
+    ld.color = lv_color_hex(0x22E36B);
+    lv_point_t pl[2] = {{ (lv_coord_t)(x1 / 2), (lv_coord_t)(y1 / 2) },
+                        { (lv_coord_t)(x2 / 2), (lv_coord_t)(y2 / 2) }};
+    lv_canvas_draw_line(s_demo_cam_canvas, pl, 2, &ld);
+
+    ld.color = lv_color_hex(0xFF5252);
+    lv_point_t pr1[2] = {{ (lv_coord_t)(xr / 2 - 4), (lv_coord_t)(yr / 2) },
+                         { (lv_coord_t)(xr / 2 + 4), (lv_coord_t)(yr / 2) }};
+    lv_point_t pr2[2] = {{ (lv_coord_t)(xr / 2), (lv_coord_t)(yr / 2 - 4) },
+                         { (lv_coord_t)(xr / 2), (lv_coord_t)(yr / 2 + 4) }};
+    lv_canvas_draw_line(s_demo_cam_canvas, pr1, 2, &ld);
+    lv_canvas_draw_line(s_demo_cam_canvas, pr2, 2, &ld);
+    lv_obj_invalidate(s_demo_cam_canvas);
+}
+
+static bool demo_img_ext_ok(const char *n)
+{
+    const char *dot = strrchr(n, '.');
+    if (!dot) return false;
+    return !strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") || !strcasecmp(dot, ".png");
+}
+
+static int demo_scan_images(void)
+{
+    s_demo_img_count = 0;
+    const char *dirs[2] = { DEMO_IMG_DIR1, DEMO_IMG_DIR2 };
+    for (int d = 0; d < 2 && s_demo_img_count == 0; d++) {
+        DIR *dp = opendir(dirs[d]);
+        if (!dp) continue;
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL && s_demo_img_count < DEMO_IMG_MAX) {
+            if (de->d_name[0] == '.') continue;
+            if (!demo_img_ext_ok(de->d_name)) continue;
+            snprintf(s_demo_img_files[s_demo_img_count], sizeof(s_demo_img_files[0]),
+                     "%s/%s", dirs[d], de->d_name);
+            s_demo_img_count++;
+        }
+        closedir(dp);
+    }
+    /* 按路径(文件名)升序插入排序 */
+    for (int i = 1; i < s_demo_img_count; i++) {
+        char key[128];
+        snprintf(key, sizeof(key), "%s", s_demo_img_files[i]);
+        int j = i - 1;
+        while (j >= 0 && strcmp(s_demo_img_files[j], key) > 0) {
+            snprintf(s_demo_img_files[j + 1], sizeof(s_demo_img_files[0]), "%s", s_demo_img_files[j]);
+            j--;
+        }
+        snprintf(s_demo_img_files[j + 1], sizeof(s_demo_img_files[0]), "%s", key);
+    }
+    return s_demo_img_count;
+}
+
+static void demo_parse_report(const char *path)
+{
+    s_demo_img_res_valid = false;
+    s_demo_img_margin = 0.0f;
+    s_demo_img_x1 = s_demo_img_y1 = s_demo_img_x2 = s_demo_img_y2 = 0;
+    s_demo_img_xr = 320; s_demo_img_yr = 240; s_demo_img_proc = 0;
+    FILE *fp = fopen(path, "r");
+    if (!fp) return;
+    char line[128];
+    while (fgets(line, sizeof(line), fp)) {
+        char k[32];
+        double v = 0;
+        if (sscanf(line, "%31[^=]=%lf", k, &v) == 2) {
+            if (!strcmp(k, "valid")) s_demo_img_res_valid = (v != 0);
+            else if (!strcmp(k, "margin_cm")) s_demo_img_margin = (float)v;
+            else if (!strcmp(k, "x1")) s_demo_img_x1 = (int)v;
+            else if (!strcmp(k, "y1")) s_demo_img_y1 = (int)v;
+            else if (!strcmp(k, "x2")) s_demo_img_x2 = (int)v;
+            else if (!strcmp(k, "y2")) s_demo_img_y2 = (int)v;
+            else if (!strcmp(k, "xr")) s_demo_img_xr = (int)v;
+            else if (!strcmp(k, "yr")) s_demo_img_yr = (int)v;
+            else if (!strcmp(k, "proc_ms")) s_demo_img_proc = (int)v;
+        }
+    }
+    fclose(fp);
+}
+
+static const char *demo_img_basename(int idx)
+{
+    if (idx < 0 || idx >= s_demo_img_count) return "";
+    const char *p = strrchr(s_demo_img_files[idx], '/');
+    return p ? p + 1 : s_demo_img_files[idx];
+}
+
+static void demo_img_refresh_name(void)
+{
+    if (!s_demo_lbl_imgname) return;
+    if (s_demo_img_count <= 0) {
+        lv_label_set_text(s_demo_lbl_imgname, "未找到板载图片（/home/debian/CarLvgl/cam_images）");
+        return;
+    }
+    char buf[128];
+    snprintf(buf, sizeof(buf), "板载原图 %d/%d：%s", s_demo_img_idx + 1, s_demo_img_count,
+             demo_img_basename(s_demo_img_idx));
+    lv_label_set_text(s_demo_lbl_imgname, buf);
+}
+
+/* 对选中的板载原图跑一次 vision_service --image：返回 320x240 RGB565 原图 + 结果文件 */
+static void demo_run_image(int idx)
+{
+    if (s_demo_img_count <= 0) return;
+    if (idx < 0) idx = s_demo_img_count - 1;
+    if (idx >= s_demo_img_count) idx = 0;
+    s_demo_img_idx = idx;
+    const char *path = s_demo_img_files[idx];
+    const char *bn = demo_img_basename(idx);
+
+    if (s_demo_lbl_camstate) lv_label_set_text(s_demo_lbl_camstate, "板载图片识别中…");
+    if (s_demo_lbl_vision) lv_label_set_text(s_demo_lbl_vision, "正在运行 vision_service --image ...");
+    demo_img_refresh_name();
+    lv_refr_now(NULL);
+
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd),
+             "/home/debian/CarLvgl/vision_service --image '%s' --raw565 /tmp/ct_img.raw "
+             "--report /tmp/ct_img.rep > /tmp/ct_img.log 2>&1",
+             path);
+    int rc = system(cmd);
+    (void)rc;
+    demo_parse_report("/tmp/ct_img.rep");
+
+    bool loaded = false;
+    FILE *fr = fopen("/tmp/ct_img.raw", "rb");
+    if (fr) {
+        size_t got = fread(s_demo_cam_buf, 1, sizeof(s_demo_cam_buf), fr);
+        fclose(fr);
+        if (got == sizeof(s_demo_cam_buf)) loaded = true;
+    }
+    if (loaded) {
+        snprintf(s_demo_img_shown, sizeof(s_demo_img_shown), "%s", bn);
+        if (s_demo_img_res_valid)
+            demo_cam_overlay(s_demo_img_x1, s_demo_img_y1, s_demo_img_x2, s_demo_img_y2,
+                             s_demo_img_xr, s_demo_img_yr);
+        else if (s_demo_cam_canvas)
+            lv_obj_invalidate(s_demo_cam_canvas);
+    } else {
+        s_demo_img_shown[0] = 0;
+    }
+    if (s_demo_lbl_camstate) {
+        char buf[200];
+        snprintf(buf, sizeof(buf), "板载图片 %d/%d：%s（绕过摄像头）",
+                 s_demo_img_idx + 1, s_demo_img_count, bn);
+        lv_label_set_text(s_demo_lbl_camstate, buf);
+    }
+    if (s_demo_lbl_imgname) {
+        char buf[160];
+        if (!loaded)
+            snprintf(buf, sizeof(buf), "图片处理失败（检查 vision_service 与图片路径）");
+        else
+            snprintf(buf, sizeof(buf), "已识别：%s（%s）", bn,
+                     s_demo_img_res_valid ? "检到边线" : "未检到边线");
+        lv_label_set_text(s_demo_lbl_imgname, buf);
+    }
+}
+
+static void demo_set_img_mode(bool on)
+{
+    if (on && s_demo_img_count <= 0) demo_scan_images();
+    if (on && s_demo_img_count <= 0) {
+        s_demo_img_mode = false;
+        if (s_demo_lbl_imgname)
+            lv_label_set_text(s_demo_lbl_imgname, "未找到板载图片（/home/debian/CarLvgl/cam_images）");
+        return;
+    }
+    s_demo_img_mode = on;
+    if (s_demo_btn_imgsrc) {
+        lv_obj_t *lbl = lv_obj_get_child(s_demo_btn_imgsrc, 0);
+        if (lbl) lv_label_set_text(lbl, on ? "图片来源：板载图片" : "图片来源：摄像头");
+        lv_obj_set_style_bg_color(s_demo_btn_imgsrc, on ? C_PRIMARY : C_CARD2, LV_PART_MAIN);
+        if (lbl) lv_obj_set_style_text_color(lbl, on ? lv_color_hex(0x06202A) : C_TEXT, LV_PART_MAIN);
+    }
+    if (on) {
+        /* 绕过摄像头：停掉演示弹窗临时点亮的预览；图片测试固定走“实时识别结果”通道 */
+        if (s_demo_cam_owned) {
+            carTrain_camera_preview_stop();
+            s_demo_cam_owned = false;
+        }
+        if (sim_sensor_ch_sim(SIM_CH_CAM)) {
+            sim_sensor_set_ch_sim(SIM_CH_CAM, false);
+            demo_refresh_ch_btn(SIM_CH_CAM);
+        }
+        if (s_demo_img_idx >= s_demo_img_count) s_demo_img_idx = 0;
+        demo_run_image(s_demo_img_idx);
+    } else {
+        /* 切回摄像头实时画面 */
+        memset(s_demo_cam_buf, 0, sizeof(s_demo_cam_buf));
+        s_demo_img_shown[0] = 0;
+        if (s_demo_cam_canvas) lv_obj_invalidate(s_demo_cam_canvas);
+        if (s_demo_img_count <= 0) demo_scan_images();
+        demo_img_refresh_name();
+        if (s_demo_lbl_camstate) lv_label_set_text(s_demo_lbl_camstate, "摄像头启动中…（首次初始化约 2 秒）");
+        if (!carTrain_camera_is_running()) {
+            s_demo_cam_owned = true;
+            carTrain_camera_preview_start();
+        }
+    }
+}
+
+static void demo_imgsrc_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    demo_set_img_mode(!s_demo_img_mode);
+}
+
+static void demo_img_step_cb(lv_event_t *e)
+{
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    int d = (int)(intptr_t)lv_event_get_user_data(e);
+    if (!s_demo_img_mode) demo_set_img_mode(true);
+    if (!s_demo_img_mode) return;
+    if (s_demo_img_count <= 0) demo_scan_images();
+    if (s_demo_img_count <= 0) return;
+    demo_run_image(s_demo_img_idx + d);
 }
 
 static void demo_timer_cb(lv_timer_t *t)
@@ -1547,11 +1797,13 @@ static void demo_timer_cb(lv_timer_t *t)
     /* —— 页 3：CAM 车边距 —— */
     {
         bool sim = sim_sensor_ch_sim(SIM_CH_CAM);
+        bool img = s_demo_img_mode;
         vision_result_t vr;
         memset(&vr, 0, sizeof(vr));
-        bool vok = (ipc_vision_get(&vr) == 0 && vr.valid && vr.age_ms >= 0 && vr.age_ms < 2000);
+        bool vok_live = (!img && ipc_vision_get(&vr) == 0 && vr.valid && vr.age_ms >= 0 && vr.age_ms < 2000);
+        bool vok = img ? s_demo_img_res_valid : vok_live;
         bool ok  = sim || vok;
-        float v  = sim ? s_right : (vok ? vr.margin_cm : 0.0f);
+        float v  = sim ? s_right : (vok ? (img ? s_demo_img_margin : vr.margin_cm) : 0.0f);
         if (s_demo_lbl_right) {
             if (ok) demo_setf(s_demo_lbl_right, "%.0f", v);
             else    lv_label_set_text(s_demo_lbl_right, "--");
@@ -1559,16 +1811,27 @@ static void demo_timer_cb(lv_timer_t *t)
         if (s_demo_lbl_vision) {
             if (sim) {
                 lv_label_set_text(s_demo_lbl_vision, "模拟演示值（切「实时」看 OpenCV 识别）");
-            } else if (vok) {
+            } else if (img) {
+                if (vok) demo_setf(s_demo_lbl_vision, "图片检测：边线 xr=%d@y%d（%dms）",
+                                   s_demo_img_xr, s_demo_img_yr, s_demo_img_proc);
+                else     lv_label_set_text(s_demo_lbl_vision, "图片检测：未识别到边线");
+            } else if (vok_live) {
                 demo_setf(s_demo_lbl_vision, "OpenCV：边线 xr=%d@y%d（%.0fms）", vr.xr, vr.yr, (double)vr.proc_ms);
             } else {
                 lv_label_set_text(s_demo_lbl_vision, "未识别到边线（把边线照片对准镜头）");
             }
         }
         if (s_demo_lbl_alt[2]) {
-            if (sim) {
-                if (vok) demo_setf(s_demo_lbl_alt[2], "实时识别车边距：%.0f cm", (double)vr.margin_cm);
-                else     lv_label_set_text(s_demo_lbl_alt[2], "实时识别：未识别到边线");
+            if (img) {
+                if (sim) {
+                    if (vok) demo_setf(s_demo_lbl_alt[2], "板载图片识别：%.0f cm", (double)s_demo_img_margin);
+                    else     lv_label_set_text(s_demo_lbl_alt[2], "板载图片识别：未识别到边线");
+                } else {
+                    demo_setf(s_demo_lbl_alt[2], "模拟演示值：%.0f cm", s_right);
+                }
+            } else if (sim) {
+                if (vok_live) demo_setf(s_demo_lbl_alt[2], "实时识别车边距：%.0f cm", (double)vr.margin_cm);
+                else          lv_label_set_text(s_demo_lbl_alt[2], "实时识别：未识别到边线");
             } else {
                 demo_setf(s_demo_lbl_alt[2], "模拟演示值：%.0f cm", s_right);
             }
@@ -1576,7 +1839,15 @@ static void demo_timer_cb(lv_timer_t *t)
 
         s_demo_tick++;
         if (s_demo_cur == 2) {
-            if (!carTrain_camera_is_running()) {
+            if (img) {
+                /* 板载图片：画面已在 demo_run_image 写入 canvas 并叠加，无需每帧刷新 */
+                if (s_demo_lbl_camstate && (s_demo_tick % 10) == 0) {
+                    char buf[200];
+                    snprintf(buf, sizeof(buf), "板载图片 %d/%d：%s（绕过摄像头）",
+                             s_demo_img_idx + 1, s_demo_img_count, demo_img_basename(s_demo_img_idx));
+                    lv_label_set_text(s_demo_lbl_camstate, buf);
+                }
+            } else if (!carTrain_camera_is_running()) {
                 /* 摄像头服务首次 V4L2 初始化需 2s+：每秒重试点亮 */
                 if (s_demo_cam_owned && (s_demo_tick % 20) == 0)
                     carTrain_camera_preview_start();
@@ -1585,25 +1856,11 @@ static void demo_timer_cb(lv_timer_t *t)
             } else if (s_demo_cam_canvas && (s_demo_tick % 4) == 0) {
                 if (ipc_camera_get_frame_downscaled((uint8_t *)s_demo_cam_buf, 320, 240) == 0) {
                     /* 画面叠加识别结果：绿=识别到的边线；红点=参考行上的交点（车边距由单目地面投影算） */
-                    if (vok) {
-                        lv_draw_line_dsc_t ld;
-                        lv_draw_line_dsc_init(&ld);
-                        ld.width = 2;
-                        ld.color = lv_color_hex(0x22E36B);
-                        lv_point_t pl[2] = {{ (lv_coord_t)(vr.x1 / 2), (lv_coord_t)(vr.y1 / 2) },
-                                            { (lv_coord_t)(vr.x2 / 2), (lv_coord_t)(vr.y2 / 2) }};
-                        lv_canvas_draw_line(s_demo_cam_canvas, pl, 2, &ld);
-
-                        ld.width = 2;
-                        ld.color = lv_color_hex(0xFF5252);
-                        lv_point_t pr1[2] = {{ (lv_coord_t)(vr.xr / 2 - 4), (lv_coord_t)(vr.yr / 2) },
-                                             { (lv_coord_t)(vr.xr / 2 + 4), (lv_coord_t)(vr.yr / 2) }};
-                        lv_point_t pr2[2] = {{ (lv_coord_t)(vr.xr / 2), (lv_coord_t)(vr.yr / 2 - 4) },
-                                             { (lv_coord_t)(vr.xr / 2), (lv_coord_t)(vr.yr / 2 + 4) }};
-                        lv_canvas_draw_line(s_demo_cam_canvas, pr1, 2, &ld);
-                        lv_canvas_draw_line(s_demo_cam_canvas, pr2, 2, &ld);
+                    if (vok_live) {
+                        demo_cam_overlay(vr.x1, vr.y1, vr.x2, vr.y2, vr.xr, vr.yr);
+                    } else {
+                        lv_obj_invalidate(s_demo_cam_canvas);
                     }
-                    lv_obj_invalidate(s_demo_cam_canvas);
                 }
                 if (s_demo_lbl_camstate)
                     lv_label_set_text(s_demo_lbl_camstate, "实时画面 640×480 → 320×240");
@@ -1734,6 +1991,20 @@ static void demo_popup_show(void)
              "绿=识别边线 红=参考行交点 距离=垂距",
              F_CN12, C_DIM, 344, 200, 352, LV_TEXT_ALIGN_LEFT);
 
+    /* 板载图片测试（绕过摄像头）：图片来源切换 + 上一张/下一张 */
+    s_demo_btn_imgsrc = mk_btn(pg[2], "图片来源：摄像头", 8, 258, 162, 36, C_CARD2, ui_cn_font_n(14));
+    lv_obj_add_event_cb(s_demo_btn_imgsrc, demo_imgsrc_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *bp = mk_btn(pg[2], "上一张", 176, 258, 72, 36, C_CARD2, ui_cn_font_n(12));
+    lv_obj_add_event_cb(bp, demo_img_step_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+    lv_obj_t *bn = mk_btn(pg[2], "下一张", 252, 258, 72, 36, C_PRIMARY, ui_cn_font_n(12));
+    lv_obj_add_event_cb(bn, demo_img_step_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+    s_demo_lbl_imgname = mk_label(pg[2], "板载图片测试：切「图片来源」选板载原图，绕过摄像头识别",
+                                  F_CN12, C_TEXT, 336, 256, 372, LV_TEXT_ALIGN_LEFT);
+    mk_label(pg[2], "绕过摄像头：对板载原图运行 vision_service --image 现场识别\n适合答辩演示 / 无相机时验证识别与测距链路",
+             F_CN12, C_DIM, 336, 282, 372, LV_TEXT_ALIGN_LEFT);
+
+    s_demo_img_mode = false;
+    s_demo_img_shown[0] = 0;
     demo_select_tab(0);
     for (int i = 0; i < 3; i++) demo_refresh_ch_btn(i);
     s_demo_timer = lv_timer_create(demo_timer_cb, 50, NULL);
