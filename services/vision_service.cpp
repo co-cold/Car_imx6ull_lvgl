@@ -178,6 +178,150 @@ static bool ground_distance(const VisionParams &p, const VisionDet &det,
 
 /* ------------------------------ 识别核心（输入 320x240 灰度） ------------------------------ */
 
+/*
+ * 标线"亮脊"显著性：沿候选线段取 11 个采样点，在每点法线方向 ±14px 内按 2px 步长取灰度剖面，
+ * 计算  脊高 = 剖面峰值 − max(左端,右端)  。
+ *   真实白/黄标线：剖面呈"中间亮、两端暗"的脊 → 脊高 大且为正（即使候选线偏离标线中心也能测到）；
+ *   阴影/车体边缘等阶跃边界：一端本来就亮 → 脊高 ≈ 0 或负；
+ *   纹理噪点：峰值偶发但两端同高 → 脊高低。
+ * 用脊高给 Hough 候选加权，抑制轮毂、车体、阴影等强边缘抢分（论文：亮度脊约束的直线验证）。
+ */
+static float seg_ridge(const cv::Mat &g, const cv::Vec4i &l, int ry0)
+{
+    const int W = g.cols, H = g.rows;
+    const double dx = (double)l[2] - l[0], dy = (double)l[3] - l[1];
+    const double len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1.0) return 0.0f;
+    const double nx = -dy / len, ny = dx / len;
+    auto samp = [&](double px, double py) -> int {
+        int ix = (int)std::lround(px), iy = (int)std::lround(py);
+        if (ix < 0 || iy < 0 || ix >= W || iy >= H) return -1;
+        return (int)g.at<uint8_t>(iy, ix);
+    };
+    float acc = 0.0f;
+    int cnt = 0;
+    for (int i = 1; i <= 11; i++) {
+        double t = (double)i / 12.0;
+        double x = l[0] + t * dx, y = l[1] + t * dy + ry0;
+        int peak = -1, eL = -1, eR = -1;
+        for (int o = -14; o <= 14; o += 2) {
+            int v = samp(x + nx * o, y + ny * o);
+            if (v < 0) continue;
+            if (v > peak) peak = v;
+            if (o <= -10 && v > eL) eL = v;
+            if (o >= 10 && v > eR) eR = v;
+        }
+        if (peak < 0 || eL < 0 || eR < 0) continue;
+        int base = eL > eR ? eL : eR;
+        acc += (float)(peak - base);
+        cnt++;
+    }
+    return cnt ? acc / (float)cnt : 0.0f;
+}
+
+/*
+ * 标线连通域检测（白/黄亮脊掩码 + 连通域 PCA 拟合）——优先路径：
+ *   1) 灰度 320x240 → 5x5 高斯 → 与 41x41 局部均值作差（消除光照不均/阴影影响）
+ *   2) 差值 > 18 判为"比周围亮"的候选像素（白/黄标线）；ROI 以上清零
+ *   3) 3x3 闭运算连接断点 → 连通域统计（面积、外接框）
+ *   4) 对每个面积足够大的连通域：像素坐标 PCA(cv::fitLine) → 主方向/长度 L/带宽 W/倾角
+ *   5) 过滤：带宽 W ≥ 16（半分辨率 px，排除细高光/轮辐边缘）、长度 L ≥ 30、倾角 ≥ min_ang
+ *   6) 评分 = L × 倾斜权重 × 填充率；取最高分的连通域作为边线（端点即其主轴两端点）
+ * 与 Hough 方案相比：不依赖梯度强弱，轮毂/车体/阴影等"亮-暗阶跃"不再抢分；掩码自带带宽约束。
+ */
+static bool detect_mark_comp(const cv::Mat &gray_small, const VisionParams &p, VisionDet *out)
+{
+    const int sw = gray_small.cols;
+    const double k = (double)p.width / sw;
+
+    cv::Mat blur, mean, diff, mask;
+    cv::GaussianBlur(gray_small, blur, cv::Size(5, 5), 0);
+    cv::blur(blur, mean, cv::Size(41, 41));
+    cv::subtract(blur, mean, diff);                 /* 有符号饱和相减：亮处为正 */
+    cv::threshold(diff, mask, 18, 255, cv::THRESH_BINARY);
+
+    int ry0 = p.roi_y0 / 2;
+    if (ry0 < 0) ry0 = 0;
+    if (ry0 > mask.rows - 16) ry0 = mask.rows - 16;
+    mask.rowRange(0, ry0).setTo(0);
+
+    cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, cv::Mat::ones(3, 3, CV_8U));
+
+    cv::Mat labels, stats, cents;
+    int n = cv::connectedComponentsWithStats(mask, labels, stats, cents, 8, CV_32S);
+
+    double best_score = -1.0;
+    cv::Vec4f best_line(0, 0, 0, 0);
+    double best_len = 0, best_w = 0, best_ang = 0, best_fill = 0;
+
+    for (int i = 1; i < n; i++) {
+        int area = stats.at<int>(i, cv::CC_STAT_AREA);
+        if (area < 120) continue;
+        int bx = stats.at<int>(i, cv::CC_STAT_LEFT);
+        int by = stats.at<int>(i, cv::CC_STAT_TOP);
+        int bw = stats.at<int>(i, cv::CC_STAT_WIDTH);
+        int bh = stats.at<int>(i, cv::CC_STAT_HEIGHT);
+        std::vector<cv::Point2f> pts;
+        pts.reserve((size_t)area);
+        for (int y = by; y < by + bh; y++) {
+            const int32_t *row = labels.ptr<int32_t>(y);
+            for (int x = bx; x < bx + bw; x++)
+                if (row[x] == i) pts.push_back(cv::Point2f((float)x, (float)y));
+        }
+        if ((int)pts.size() < 60) continue;
+
+        cv::Vec4f ln;
+        cv::fitLine(pts, ln, cv::DIST_L2, 0, 0.01, 0.01);
+        double vx = ln[0], vy = ln[1], x0 = ln[2], y0 = ln[3];
+        double pmin = 1e9, pmax = -1e9, qmin = 1e9, qmax = -1e9;
+        for (size_t j = 0; j < pts.size(); j++) {
+            double dx = pts[j].x - x0, dy = pts[j].y - y0;
+            double pr = dx * vx + dy * vy;
+            double qr = -dx * vy + dy * vx;
+            if (pr < pmin) pmin = pr;
+            if (pr > pmax) pmax = pr;
+            if (qr < qmin) qmin = qr;
+            if (qr > qmax) qmax = qr;
+        }
+        double L = pmax - pmin, W = qmax - qmin;
+        double ang = std::atan2(std::fabs(vy), std::fabs(vx)) * 180.0 / CV_PI;
+        if (ang > 90.0) ang = 180.0 - ang;
+        if (W < 16.0 || L < 30.0 || ang < (double)p.min_ang) continue;
+
+        double fill = (double)area / std::max(L * W, 1.0);
+        if (fill > 1.0) fill = 1.0;
+        double score = L * (0.5 + std::sin(ang * CV_PI / 180.0)) * (0.4 + 0.6 * fill);
+        if (score > best_score) {
+            best_score = score;
+            best_line = cv::Vec4f((float)vx, (float)vy, (float)x0, (float)y0);
+            best_len = L; best_w = W; best_ang = ang; best_fill = fill;
+        }
+    }
+    if (best_score < 0) return false;
+
+    double vx = best_line[0], vy = best_line[1], x0 = best_line[2], y0 = best_line[3];
+    double half = best_len * 0.5;
+    /* 主方向统一朝下（图像 y 增大方向），端点顺序无关紧要 */
+    if (vy < 0) { vx = -vx; vy = -vy; }
+    double ax = x0 - vx * half, ay = y0 - vy * half;
+    double bx = x0 + vx * half, by = y0 + vy * half;
+
+    out->x1 = (int)std::lround(ax * k); out->y1 = (int)std::lround(ay * k);
+    out->x2 = (int)std::lround(bx * k); out->y2 = (int)std::lround(by * k);
+    out->yr = p.y_ref;
+    if (std::fabs(by - ay) > 1e-3) {
+        double xr = ax + (double)(p.y_ref - ay) * (bx - ax) / (by - ay);
+        if (xr < 0) xr = 0;
+        if (xr > (double)p.width - 1) xr = (double)p.width - 1;
+        out->xr = (int)std::lround(xr);
+    } else {
+        out->xr = (int)std::lround(0.5 * (ax + bx));
+    }
+    out->score = (float)best_score;
+    (void)best_w; (void)best_ang; (void)best_fill;
+    return true;
+}
+
 static VisionDet vision_detect_small(const cv::Mat &gray_small, const VisionParams &p)
 {
     VisionDet det;
@@ -187,6 +331,23 @@ static VisionDet vision_detect_small(const cv::Mat &gray_small, const VisionPara
     const int sw = gray_small.cols;
     const double k = (double)p.width / sw;          /* 半分辨率 → 原图坐标系数，正常为 2 */
 
+    /* 优先：亮脊掩码连通域（对标线颜色/亮度敏感，抗车体/轮毂/阴影误检） */
+    if (detect_mark_comp(gray_small, p, &det)) {
+        double dist_m = 0, ang = 0;
+        int n_ok = 0;
+        if (!ground_distance(p, det, &dist_m, &ang, &n_ok)) {
+            det.valid = false; det.ground_n = n_ok;
+            return det;
+        }
+        det.valid = true;
+        det.ground_dist_cm = (float)(dist_m * 100.0);
+        det.margin_cm = (float)((dist_m - (double)p.cam_off) * 100.0);
+        det.line_angle_deg = (float)ang;
+        det.ground_n = n_ok;
+        return det;
+    }
+
+    /* 回退：Canny + Hough（掩码无有效连通域时使用） */
     /* 1. 模糊 + ROI 裁剪（只保留 roi_y0 以下） */
     cv::Mat blurred;
     cv::GaussianBlur(gray_small, blurred, cv::Size(3, 3), 0);
@@ -220,6 +381,18 @@ static VisionDet vision_detect_small(const cv::Mat &gray_small, const VisionPara
     }
     if (cand.empty()) return det;
 
+    std::sort(cand.begin(), cand.end(),
+              [](const std::pair<double, cv::Vec4i> &a, const std::pair<double, cv::Vec4i> &b) {
+                  return a.first > b.first;
+              });
+
+    /* 3b. 标线亮度对比度加权：基础分前 16 条候选按“线中心比两侧亮多少”重打分 */
+    size_t nk = cand.size() < 16 ? cand.size() : 16;
+    for (size_t i = 0; i < nk; i++) {
+        float ct = seg_ridge(gray_small, cand[i].second, ry0);
+        float w = 0.15f + std::min(std::max(ct, 0.0f), 80.0f) / 80.0f;
+        cand[i].first *= (double)w;
+    }
     std::sort(cand.begin(), cand.end(),
               [](const std::pair<double, cv::Vec4i> &a, const std::pair<double, cv::Vec4i> &b) {
                   return a.first > b.first;
